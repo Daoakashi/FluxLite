@@ -1,0 +1,83 @@
+# FluxLite pour iPhone et iPad : compile l'appli sur un Mac de GitHub, la lance dans les simulateurs iPhone et iPad
+# et garde des captures d'écran. Sans compte Apple Developer : build pour simulateur, non signé.
+# (TestFlight viendra quand le compte Apple Developer sera prêt : voir iosApp/LISEZMOI.md.)
+name: FluxLite iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["app/src/commonMain/**", "app/src/iosMain/**", "iosApp/**", "app/build.gradle.kts", ".github/workflows/ios.yml"]
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Kotlin/Native
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Outils
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Tests du code commun (JVM)
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Projet Xcode
+        working-directory: iosApp
+        run: xcodegen generate
+
+      - name: Compiler pour le simulateur
+        working-directory: iosApp
+        run: |
+          set -o pipefail
+          xcodebuild -project FluxLite.xcodeproj -scheme FluxLite -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build | tee build.log | grep -E "error:|warning: .*swift|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Lancer sur iPhone et iPad, captures
+        run: |
+          set -x
+          app=$(ls -d iosApp/build/Build/Products/Debug-iphonesimulator/FluxLite.app)
+          mkdir -p captures
+          for type in iPhone iPad; do
+            id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('$type')))")
+            xcrun simctl boot "$id" || true
+            xcrun simctl bootstatus "$id" -b
+            xcrun simctl install "$id" "$app"
+            xcrun simctl launch "$id" com.daoakashi.fluxlite
+            sleep 12
+            xcrun simctl io "$id" screenshot "captures/$type-1-accueil.png"
+            # Lien d'appairage vers un PC Flux inexistant : l'appli doit afficher une erreur claire, sans planter
+            xcrun simctl openurl "$id" "fluxlite://appairer?h=192.0.2.10&p=47810&k=CMNNRYJHPZSY3C64M3JF1ZEZFH9BR4XJ&n=Essai"
+            sleep 15
+            xcrun simctl io "$id" screenshot "captures/$type-2-appairage.png"
+            xcrun simctl spawn "$id" log show --last 2m --predicate 'process == "FluxLite"' --style compact > "captures/$type-journal.txt" || true
+            xcrun simctl shutdown "$id" || true
+          done
+          cd iosApp/build/Build/Products/Debug-iphonesimulator && zip -qr "$GITHUB_WORKSPACE/captures/FluxLite-simulateur.app.zip" FluxLite.app
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fluxlite-ios
+          path: |
+            captures/
+            iosApp/build.log
+          retention-days: 7

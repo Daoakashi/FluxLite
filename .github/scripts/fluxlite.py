@@ -17,8 +17,8 @@ APK_COMPILE = "app/build/outputs/apk/release/app-release.apk"
 def lire():
     with open(GRADLE, encoding="utf-8") as f:
         t = f.read()
-    code = re.search(r"versionCode\s*=\s*(\d+)", t)
-    nom = re.search(r'versionName\s*=\s*"([^"]+)"', t)
+    code = re.search(r"versionCode(?:FluxLite)?\s*=\s*(\d+)", t)
+    nom = re.search(r'versionName(?:FluxLite)?\s*=\s*"([^"]+)"', t)
     if not code or not nom:
         sys.exit(f"versionCode ou versionName introuvable dans {GRADLE}")
     return int(code.group(1)), nom.group(1)

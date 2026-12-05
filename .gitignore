@@ -11,3 +11,6 @@ captures/
 keystore.properties
 *.jks
 *.keystore
+iosApp/FluxLite.xcodeproj/
+iosApp/build/
+iosApp/build.log

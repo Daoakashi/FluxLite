@@ -2,10 +2,65 @@ import java.io.File
 import java.util.Properties
 
 plugins {
+    alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+// Version de l'application, commune à Android et iOS : à augmenter à chaque publication.
+val versionCodeFluxLite = 9
+val versionNameFluxLite = "1.7.0"
+
+/**
+ * FluxLite pour Android ET iOS (Kotlin / Compose Multiplatform) :
+ *  - commonMain : écrans, modèles, API du PC Flux, réglages (partagé) ;
+ *  - androidMain : coque Android (service de veille, notifications, réseau OkHttp + relais) ;
+ *  - iosMain : coque iOS (le réseau, les sons, le QR code… sont fournis par l'appli Swift d'iosApp).
+ */
+kotlin {
+    androidTarget {
+        compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+    }
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { cible ->
+        cible.binaries.framework {
+            baseName = "FluxLiteKit"
+            isStatic = true
+        }
+    }
+    sourceSets {
+        commonMain.dependencies {
+            implementation(compose.runtime)
+            implementation(compose.foundation)
+            implementation(compose.material3)
+            implementation(compose.ui)
+            implementation(compose.animation)
+            implementation(compose.components.resources)
+            implementation(libs.lifecycle.viewmodel.kmp)
+            implementation(libs.lifecycle.runtime.kmp)
+            implementation(libs.datastore.core.kmp)
+            implementation(libs.kotlinx.serialization)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.datetime)
+        }
+        androidMain.dependencies {
+            implementation(libs.androidx.core.ktx)
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.lifecycle.process)
+            implementation(libs.androidx.datastore)
+            implementation(compose.preview)
+            implementation(libs.okhttp)
+            implementation(libs.kotlinx.coroutines)
+            implementation(libs.code.scanner)
+        }
+        iosMain.dependencies {
+            implementation("com.squareup.okio:okio:3.9.1")
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
 }
 
 // Signature de publication : créez « keystore.properties » à la racine du projet (voir LISEZMOI.md).
@@ -24,6 +79,8 @@ val signature = Properties().apply {
 
 android {
     namespace = "com.daoakashi.fluxlite"
+    // Relais.java et PontWs.java (réseau Android, testés aussi hors d'Android)
+    sourceSets["main"].java.srcDirs("src/androidMain/java")
     compileSdk = 36
 
     defaultConfig {
@@ -31,8 +88,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // À chaque nouvelle version publiée : augmenter versionCode (entier) ET versionName.
-        versionCode = 8
-        versionName = "1.6.0"
+        versionCode = versionCodeFluxLite
+        versionName = versionNameFluxLite
         // Site officiel (GitHub Pages) : l'application y vérifie ses mises à jour.
         // Si le site change d'adresse, modifiez ces deux lignes puis publiez une nouvelle version.
         buildConfigField("String", "SITE_URL", "\"https://daoakashi.github.io/flux-web\"")
@@ -77,26 +134,6 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-}
-
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime)
-    implementation(libs.androidx.lifecycle.viewmodel)
-    implementation(libs.androidx.lifecycle.process)
-    implementation(libs.androidx.datastore)
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.ui.graphics)
-    implementation(libs.compose.ui.tooling.preview)
-    implementation(libs.compose.material3)
-    implementation(libs.compose.animation)
-    implementation(libs.okhttp)
-    implementation(libs.kotlinx.serialization)
-    implementation(libs.kotlinx.coroutines)
-    implementation(libs.code.scanner)
-    debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(compose.uiTooling)
 }
