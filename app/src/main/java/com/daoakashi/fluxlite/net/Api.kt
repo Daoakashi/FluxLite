@@ -228,6 +228,16 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
     // --- caméras --------------------------------------------------------------------------------
     suspend fun cameras(): ListeCameras = get("/cameras")
 
+    // --- plugin « Clavier d'armement » de Flux (Flux 0.14+) --------------------------------------
+    suspend fun armement(): EtatArmement = get("/plugins/$PLUGIN_ARMEMENT/etat")
+
+    /** action : "armer" ou "desarmer". secteurs vide = tous ceux autorisés pour ce code. */
+    suspend fun armer(action: String, code: String, secteurs: List<String>): EtatArmement =
+        envoyer("POST", "/plugins/$PLUGIN_ARMEMENT/action", buildJsonObject {
+            put("action", action); put("code", code)
+            put("secteurs", JsonArray(secteurs.map { JsonPrimitive(it) }))
+        })
+
     // --- pilotage à distance (Flux 0.9+) -----------------------------------------------------
     suspend fun pilotage(): EtatPilotage = get("/pilotage")
 

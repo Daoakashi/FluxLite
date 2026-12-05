@@ -14,6 +14,7 @@ import com.daoakashi.fluxlite.net.Api
 import com.daoakashi.fluxlite.net.Camera
 import com.daoakashi.fluxlite.net.CleServeur
 import com.daoakashi.fluxlite.net.ErreurApi
+import com.daoakashi.fluxlite.net.EtatArmement
 import com.daoakashi.fluxlite.net.EtatPilotage
 import com.daoakashi.fluxlite.net.Evenement
 import com.daoakashi.fluxlite.net.InfoServeur
@@ -56,6 +57,15 @@ data class EtatPilotageUi(
     val chargement: Boolean = false,
     val erreur: String? = null,
     val enCours: Set<String> = emptySet(),
+)
+
+data class EtatArmementUi(
+    val etat: EtatArmement? = null,
+    val chargement: Boolean = false,
+    val erreur: String? = null,
+    val envoi: Boolean = false,
+    /** Heure de réception (ms) : le compte à rebours continue sur le téléphone entre deux lectures. */
+    val recuA: Long = 0L,
 )
 
 data class EtatJournal(
@@ -275,6 +285,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         reglages.basculerVers(cle)
         _profil.value = null
         _pilotageSrv.value = ""
+        _armement.value = EtatArmementUi()
         chargerProfil()
         rafraichirCameras()
         redemarrerVeille()
@@ -417,6 +428,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun masquer(cameraId: String, masquee: Boolean) = viewModelScope.launch { reglages.masquer(cameraId, masquee) }
     fun basculerMuette(cameraId: String) = viewModelScope.launch { reglages.basculerMuette(cameraId) }
     fun affichage(a: Affichage) = viewModelScope.launch { reglages.affichage(a) }
+
+    /** Relit les informations du serveur courant (plugins installés depuis, nouvelles fonctions…). */
+    fun rechargerInfo() = viewModelScope.launch { reglages.maintenant().serveur?.let { chargerInfo(it) } }
+
+    // --- armement (plugin « Clavier d'armement » de Flux) -----------------------------------------
+    private val _armement = MutableStateFlow(EtatArmementUi())
+    val armement = _armement.asStateFlow()
+
+    /** Lit l'état des secteurs sur le PC Flux (appelée toutes les 2 s tant que l'écran Alarme est ouvert). */
+    suspend fun lireArmement() {
+        val api = app.api() ?: return
+        if (_armement.value.etat == null) _armement.value = _armement.value.copy(chargement = true)
+        try {
+            _armement.value = _armement.value.copy(etat = api.armement(), chargement = false, erreur = null,
+                recuA = System.currentTimeMillis())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ErreurApi && e.code == 401) gererErreur(e)
+            _armement.value = _armement.value.copy(chargement = false, erreur = when {
+                e is ErreurApi && e.code == 404 -> "Le plugin « Clavier d'armement » n'est pas activé sur ce PC Flux."
+                else -> messageErreur(e)
+            })
+        }
+    }
+
+    /** Armer / désarmer avec le code personnel (le même que sur le clavier de Flux). Renvoie vrai si accepté. */
+    fun actionArmement(action: String, code: String, secteurs: List<String>, fini: (Boolean) -> Unit) = viewModelScope.launch {
+        val api = app.api() ?: return@launch
+        _armement.value = _armement.value.copy(envoi = true)
+        try {
+            val r = api.armer(action, code, secteurs)
+            _armement.value = EtatArmementUi(r, recuA = System.currentTimeMillis())
+            r.message?.let { messages.tryEmit(it) }
+            fini(true)
+        } catch (e: Exception) {
+            if (e is ErreurApi && e.code == 401) gererErreur(e) else messages.tryEmit(messageErreur(e))
+            _armement.value = _armement.value.copy(envoi = false)
+            fini(false)
+        }
+    }
 
     // --- pilotage à distance de Flux ---------------------------------------------------------------
     private val _pilotage = MutableStateFlow(EtatPilotageUi())

@@ -26,6 +26,40 @@ data class InfoServeur(
     /** Relais choisi par ce PC Flux (vide = celui publié sur le site). */
     val relais: String = "",
     @SerialName("relais_actif") val relaisActif: Boolean = false,
+    /** Plugins de Flux qui ont une interface dans FluxLite (Flux 0.14+). */
+    val plugins: List<PluginServeur> = emptyList(),
+) {
+    val armement get() = plugins.any { it.id == PLUGIN_ARMEMENT }
+}
+
+const val PLUGIN_ARMEMENT = "clavier-armement"
+
+@Serializable
+data class PluginServeur(val id: String, val nom: String = "", val version: String = "")
+
+/** Secteur du plugin « Clavier d'armement » de Flux (la configuration se fait sur le PC Flux). */
+@Serializable
+data class SecteurArmement(
+    val id: String,
+    val nom: String,
+    val mode: String = "alertes",          // alertes | intrusion
+    val etat: String = "desarme",          // desarme | sortie | arme | entree | alarme
+    val libelle: String = "",
+    val reste: Int = 0,                    // secondes restantes (délai de sortie / d'entrée)
+    val total: Int = 0,
+    val cameras: List<String> = emptyList(),
+    val contacts: Int = 0,
+    val origine: String = "",
+)
+
+@Serializable
+data class EtatArmement(
+    val secteurs: List<SecteurArmement> = emptyList(),
+    val bloque: Int = 0,
+    val codes: Boolean = true,
+    @SerialName("longueur_code") val longueurCode: List<Int> = listOf(4, 8),
+    val message: String? = null,
+    val utilisateur: String? = null,
 )
 
 @Serializable

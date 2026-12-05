@@ -61,7 +61,7 @@ import com.daoakashi.fluxlite.update.EtatMaj
 import com.daoakashi.fluxlite.update.MiseAJour
 
 private enum class Onglet(val titre: String, val ico: Ico) {
-    CAMERAS("Caméras", Ico.CAMERAS), JOURNAL("Journal", Ico.JOURNAL), COMPTE("Compte", Ico.COMPTE)
+    CAMERAS("Caméras", Ico.CAMERAS), ALARME("Alarme", Ico.ALARME), JOURNAL("Journal", Ico.JOURNAL), COMPTE("Compte", Ico.COMPTE)
 }
 
 @Composable
@@ -74,6 +74,10 @@ fun EcranPrincipal(vm: AppViewModel) {
     val ec by vm.cameras.collectAsState()
     val demandee by vm.cameraDemandee.collectAsState()
     val maj by MiseAJour.etat.collectAsState()
+    val info by vm.info.collectAsState()
+    // Onglet « Alarme » seulement si le PC Flux a le plugin « Clavier d'armement » activé
+    val onglets = Onglet.entries.filter { it != Onglet.ALARME || info?.armement == true }
+    LaunchedEffect(info?.armement) { if (onglet == Onglet.ALARME && info?.armement != true && info != null) onglet = Onglet.CAMERAS }
     var bandeauMasque by rememberSaveable { mutableStateOf(false) }
     val hauteurDock = 64.dp
     val basDePage = hauteurDock + 24.dp + with(LocalDensity.current) {
@@ -87,6 +91,7 @@ fun EcranPrincipal(vm: AppViewModel) {
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.autorisees(contexte)) demande.launch(Manifest.permission.POST_NOTIFICATIONS)
         else vm.demarrerVeille()
         vm.verifierMaj(silencieux = true)
+        vm.rechargerInfo()
     }
     // Notification touchée : ouvrir directement la caméra
     LaunchedEffect(demandee) {
@@ -100,6 +105,7 @@ fun EcranPrincipal(vm: AppViewModel) {
             AnimatedContent(onglet, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "onglet") { o ->
                 when (o) {
                     Onglet.CAMERAS -> EcranCameras(vm, ouvrir, basDePage)
+                    Onglet.ALARME -> EcranAlarme(vm, basDePage)
                     Onglet.JOURNAL -> EcranJournal(vm, ouvrir, basDePage)
                     Onglet.COMPTE -> EcranCompte(vm, basDePage)
                 }
@@ -124,7 +130,7 @@ fun EcranPrincipal(vm: AppViewModel) {
                 }
             }
         }
-        Dock(onglet, { onglet = it }, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
+        Dock(onglets, onglet, { onglet = it }, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
             .padding(bottom = 14.dp).height(hauteurDock))
 
         AnimatedVisibility(plein != null, enter = fadeIn() + scaleIn(initialScale = 0.94f), exit = fadeOut() + scaleOut(targetScale = 0.96f)) {
@@ -139,7 +145,7 @@ fun EcranPrincipal(vm: AppViewModel) {
 
 /** Dock flottant : l'onglet choisi s'élargit et affiche son nom. */
 @Composable
-private fun Dock(choisi: Onglet, surChoix: (Onglet) -> Unit, modifier: Modifier) {
+private fun Dock(onglets: List<Onglet>, choisi: Onglet, surChoix: (Onglet) -> Unit, modifier: Modifier) {
     val c = Flux.c
     Row(
         modifier.shadow(18.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
@@ -148,7 +154,7 @@ private fun Dock(choisi: Onglet, surChoix: (Onglet) -> Unit, modifier: Modifier)
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (o in Onglet.entries) {
+        for (o in onglets) {
             val sel = o == choisi
             val fond by animateColorAsState(if (sel) c.accent else Color.Transparent, label = "dock")
             Row(

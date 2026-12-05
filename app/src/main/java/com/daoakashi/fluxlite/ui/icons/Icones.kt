@@ -39,6 +39,7 @@ enum class Ico {
     CAMERAS, JOURNAL, COMPTE, RETOUR, PLUS, POINTS, ROTATION, FERMER, CADENAS, CLE, SORTIE, QR, SERVEUR, OEIL, OEIL_BARRE,
     POUBELLE, TELECHARGER, INFO, CHEVRON, RECHARGER, PLEIN_ECRAN, VERIF, ATTENTION, TELEPHONE, BOUCLIER, CRAYON, HORLOGE,
     PERSONNE, PHOTO, CLOCHE_SIMPLE, CLOCHE_BARREE, PILOTAGE, MAIL, MESSAGE, GLOBE,
+    ALARME, CADENAS_OUVERT, SIRENE, EFFACER, PORTE, CONTACT,
 }
 
 @Composable
@@ -136,6 +137,35 @@ private fun DrawScope.dessiner(ico: Ico, c: Color, e: Float) {
         Ico.BOUCLIER -> {
             trait(chemin { moveTo(12f, 3f); lineTo(19.5f, 6f); lineTo(19.5f, 11.5f); cubicTo(19.5f, 16f, 16f, 19.5f, 12f, 21f); cubicTo(8f, 19.5f, 4.5f, 16f, 4.5f, 11.5f); lineTo(4.5f, 6f); close() }, c, e)
             trait(chemin { moveTo(8.5f, 12f); lineTo(11f, 14.5f); lineTo(15.5f, 9.5f) }, c, e)
+        }
+        Ico.ALARME -> {   // bouclier plein avec cadenas : armement
+            trait(chemin { moveTo(12f, 2.5f); lineTo(20f, 5.6f); lineTo(20f, 11.5f); cubicTo(20f, 16.3f, 16.4f, 19.9f, 12f, 21.5f); cubicTo(7.6f, 19.9f, 4f, 16.3f, 4f, 11.5f); lineTo(4f, 5.6f); close() }, c, e)
+            drawRoundRect(c, Offset(8.8f, 11f), Size(6.4f, 5f), CornerRadius(1.2f), style = Stroke(e * 0.9f))
+            trait(chemin { moveTo(10.2f, 11f); lineTo(10.2f, 9.5f); cubicTo(10.2f, 7.2f, 13.8f, 7.2f, 13.8f, 9.5f); lineTo(13.8f, 11f) }, c, e * 0.9f)
+        }
+        Ico.CADENAS_OUVERT -> {
+            drawRoundRect(c, Offset(5f, 10.5f), Size(14f, 10f), CornerRadius(2.5f), style = Stroke(e))
+            trait(chemin { moveTo(8f, 10.5f); lineTo(8f, 7.5f); cubicTo(8f, 3f, 14.5f, 2.2f, 15.6f, 6.2f) }, c, e)
+            drawCircle(c, 1.4f, Offset(12f, 15.5f))
+        }
+        Ico.SIRENE -> {
+            trait(chemin { moveTo(6.5f, 18f); lineTo(6.5f, 13f); cubicTo(6.5f, 9.5f, 9f, 7.5f, 12f, 7.5f); cubicTo(15f, 7.5f, 17.5f, 9.5f, 17.5f, 13f); lineTo(17.5f, 18f) }, c, e)
+            trait(chemin { moveTo(4f, 18f); lineTo(20f, 18f); moveTo(4.5f, 21f); lineTo(19.5f, 21f) }, c, e)
+            trait(chemin { moveTo(12f, 2.5f); lineTo(12f, 4.5f); moveTo(4.2f, 5.5f); lineTo(5.6f, 6.9f); moveTo(19.8f, 5.5f); lineTo(18.4f, 6.9f) }, c, e)
+            trait(chemin { moveTo(10f, 12f); cubicTo(10f, 10.8f, 10.8f, 10.2f, 12f, 10.2f) }, c, e * 0.8f)
+        }
+        Ico.EFFACER -> {
+            trait(chemin { moveTo(8.5f, 5.5f); lineTo(20.5f, 5.5f); lineTo(20.5f, 18.5f); lineTo(8.5f, 18.5f); lineTo(2.5f, 12f); close() }, c, e)
+            trait(chemin { moveTo(11.5f, 9f); lineTo(17f, 15f); moveTo(17f, 9f); lineTo(11.5f, 15f) }, c, e)
+        }
+        Ico.PORTE -> {
+            trait(chemin { moveTo(5f, 21f); lineTo(5f, 3.5f); lineTo(16f, 3.5f); lineTo(16f, 21f); moveTo(3f, 21f); lineTo(21f, 21f) }, c, e)
+            drawCircle(c, 1.1f, Offset(13.2f, 12.5f))
+        }
+        Ico.CONTACT -> {   // capteur d'ouverture (aimant + contact)
+            drawRoundRect(c, Offset(3f, 7f), Size(8f, 10f), CornerRadius(2f), style = Stroke(e))
+            drawRoundRect(c, Offset(14f, 9f), Size(7f, 6f), CornerRadius(1.6f), style = Stroke(e))
+            trait(chemin { moveTo(7f, 10f); lineTo(7f, 14f) }, c, e)
         }
         Ico.CRAYON -> trait(chemin { moveTo(4f, 20f); lineTo(5f, 15.5f); lineTo(15.5f, 5f); lineTo(19f, 8.5f); lineTo(8.5f, 19f); close(); moveTo(13f, 7.5f); lineTo(16.5f, 11f) }, c, e)
         Ico.HORLOGE -> {
