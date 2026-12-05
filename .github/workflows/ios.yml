@@ -6,7 +6,7 @@ name: FluxLite iOS
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, ios]
     paths: ["app/src/commonMain/**", "app/src/iosMain/**", "iosApp/**", "app/build.gradle.kts", ".github/workflows/ios.yml"]
 
 jobs:
