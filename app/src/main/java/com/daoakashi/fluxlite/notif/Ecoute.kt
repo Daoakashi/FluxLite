@@ -26,8 +26,11 @@ class Ecoute(private val context: Context, private val surEvenements: (List<Even
     /** Tourne jusqu'à l'annulation ou la perte de toutes les sessions. */
     suspend fun boucle(): Boolean = coroutineScope {
         val e = app.reglages.maintenant()
+        val alarme = launch { com.daoakashi.fluxlite.alarme.VeilleAlarme(context).boucle() }   // sons + notification
         for (a in e.autres.filter { it.jeton != null && it.affiche }) launch { boucleAutre(a.serveur.cle) }
-        if (e.courantAffiche || e.autres.none { it.jeton != null && it.affiche }) boucleCourant() else true
+        val r = if (e.courantAffiche || e.autres.none { it.jeton != null && it.affiche }) boucleCourant() else true
+        alarme.cancel()
+        r
     }
 
     /** Serveur courant. Renvoie false si la session est perdue. */

@@ -67,7 +67,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.daoakashi.fluxlite.alarme.SonsAlarme
 import com.daoakashi.fluxlite.net.SecteurArmement
+import androidx.compose.ui.platform.LocalContext
 import com.daoakashi.fluxlite.ui.AppViewModel
 import com.daoakashi.fluxlite.ui.icons.Ico
 import com.daoakashi.fluxlite.ui.icons.Icone
@@ -137,6 +139,7 @@ fun EcranAlarme(vm: AppViewModel, basDePage: Dp) {
                 }
             }
             item { Resume(secteurs, restant, ea.etat?.bloque ?: 0) }
+            item { ReglageSons() }
             if (ea.erreur != null && ea.etat == null) {
                 item { MessageVide(Ico.ALARME, "Alarme indisponible", ea.erreur.orEmpty()) }
             } else if (ea.etat != null && secteurs.isEmpty()) {
@@ -456,5 +459,70 @@ private fun Touche(t: String, couleur: Color, actif: Boolean, surClic: () -> Uni
             "OK" -> Icone(Ico.VERIF, taille = 28.dp, couleur = Color.White, epaisseur = 2.6f)
             else -> Text(t, color = c.texte, fontSize = 28.sp, fontWeight = FontWeight.Medium)
         }
+    }
+}
+
+/** Sons de l'alarme sur ce téléphone : marche/arrêt, « Couper le son » pendant qu'il sonne, et écoute des sons. */
+@Composable
+private fun ReglageSons() {
+    val c = Flux.c
+    val ctx = LocalContext.current
+    val actifs by SonsAlarme.actifs.collectAsState()
+    val mode by SonsAlarme.mode.collectAsState()
+    LaunchedEffect(Unit) { SonsAlarme.initialiser(ctx) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.surface)
+            .border(1.dp, c.trait.copy(alpha = 0.7f), RoundedCornerShape(22.dp)).padding(16.dp),
+    ) {
+        AnimatedVisibility(mode != SonsAlarme.Mode.AUCUN) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFF2D55))
+                    .clickable { SonsAlarme.couper() }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icone(Ico.CLOCHE_BARREE, taille = 22.dp, couleur = Color.White, epaisseur = 2f)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Couper le son du téléphone", color = Color.White, style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold)
+                    Text(when (mode) {
+                        SonsAlarme.Mode.SIRENE -> "Sirène en cours"
+                        SonsAlarme.Mode.ENTREE -> "Délai d'entrée en cours"
+                        else -> "Délai de sortie en cours"
+                    } + " · le PC Flux continue", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(c.accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center) {
+                Icone(if (actifs) Ico.CLOCHE_SIMPLE else Ico.CLOCHE_BARREE, taille = 22.dp, couleur = c.accentVif)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Sons sur ce téléphone", style = MaterialTheme.typography.titleSmall, color = c.texte)
+                Text("Délais d'entrée / sortie et sirène, au volume des réveils", style = MaterialTheme.typography.bodySmall,
+                    color = c.texte2)
+            }
+            Interrupteur(actifs) { SonsAlarme.activer(ctx, it) }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((m, nom, ico) in listOf(Triple(SonsAlarme.Mode.SORTIE, "Sortie", Ico.PORTE),
+                                        Triple(SonsAlarme.Mode.ENTREE, "Entrée", Ico.HORLOGE),
+                                        Triple(SonsAlarme.Mode.SIRENE, "Sirène", Ico.SIRENE))) {
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(c.surface2)
+                        .clickable { SonsAlarme.essayer(ctx, m) }.padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icone(ico, taille = 15.dp, couleur = c.texte2)
+                    Spacer(Modifier.width(6.dp))
+                    Text(nom, color = c.texte2, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        Text("Touchez pour écouter (3 s)", color = c.texte3, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 6.dp, start = 4.dp))
     }
 }

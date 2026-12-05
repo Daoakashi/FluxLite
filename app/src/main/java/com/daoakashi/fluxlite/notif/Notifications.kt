@@ -28,6 +28,8 @@ object Notifications {
     const val CANAL_PRIORITAIRES = "liste_noire"
     const val CANAL_VEILLE = "veille"
     const val CANAL_COMPTE = "compte"
+    const val CANAL_ALARME = "alarme"
+    const val ID_ALARME = 3
     const val ID_VEILLE = 1
     const val EXTRA_CAMERA = "camera_id"
     private const val COULEUR = 0xFF2F7BFF.toInt()
@@ -62,6 +64,14 @@ object Notifications {
             NotificationChannel(CANAL_VEILLE, "Veille des alertes", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Indique que FluxLite reste connecté pour recevoir les alertes"
                 setShowBadge(false)
+            },
+            NotificationChannel(CANAL_ALARME, "Alarme (entrée, sirène)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Quelqu'un est entré dans un secteur armé, ou la sirène du PC Flux sonne. " +
+                        "Le son vient de FluxLite (volume des réveils)."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 600, 200, 600, 200, 600)
+                setSound(null, null)
+                setBypassDnd(true)
             },
             NotificationChannel(CANAL_COMPTE, "Compte et application", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Session expirée, mises à jour"
@@ -149,5 +159,37 @@ object Notifications {
             NotificationManagerCompat.from(context).notify(id, n)
         } catch (_: SecurityException) {
         }
+    }
+
+    /** Notification d'alarme : à l'entrée dans un délai d'entrée ou une alarme ; retirée quand tout est calme. */
+    @SuppressLint("MissingPermission")
+    fun alarme(context: Context, avant: com.daoakashi.fluxlite.net.EtatArmement?, apres: com.daoakashi.fluxlite.net.EtatArmement) {
+        val nm = androidx.core.app.NotificationManagerCompat.from(context)
+        val graves = apres.secteurs.filter { it.etat == "entree" || it.etat == "alarme" }
+        if (graves.isEmpty()) {
+            nm.cancel(ID_ALARME); return
+        }
+        val nouveaux = graves.filter { g -> avant?.secteurs?.none { it.id == g.id && it.etat == g.etat } ?: true }
+        if (nouveaux.isEmpty() || !autorisees(context)) return
+        val alarme = graves.filter { it.etat == "alarme" }
+        val titre = if (alarme.isNotEmpty()) "ALARME · " + alarme.joinToString(", ") { it.nom }
+                    else "Entrée détectée · " + graves.joinToString(", ") { it.nom }
+        val texte = if (alarme.isNotEmpty()) alarme.first().origine.ifBlank { "Intrusion dans un secteur armé" }
+                    else "Secteur armé : code attendu dans ${graves.first().reste} s (${graves.first().origine})"
+        val couper = PendingIntent.getBroadcast(context, 31,
+            Intent(context, com.daoakashi.fluxlite.alarme.CoupeSon::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(context, CANAL_ALARME)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setColor(0xFFFF2D55.toInt())
+            .setContentTitle(titre)
+            .setContentText(texte)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texte))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(ouvrir(context, null, 30))
+            .addAction(0, "Couper le son du téléphone", couper)
+            .build()
+        nm.notify(ID_ALARME, n)
     }
 }

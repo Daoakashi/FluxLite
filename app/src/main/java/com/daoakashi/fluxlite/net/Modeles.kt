@@ -50,7 +50,12 @@ data class SecteurArmement(
     val cameras: List<String> = emptyList(),
     val contacts: Int = 0,
     val origine: String = "",
+    /** Secondes de sirène restantes sur le PC Flux (plugin 1.2+). */
+    val sirene: Int = 0,
 )
+
+@Serializable
+data class SignalPlugin(val version: Long = 0)
 
 @Serializable
 data class EtatArmement(

@@ -231,6 +231,11 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
     // --- plugin « Clavier d'armement » de Flux (Flux 0.14+) --------------------------------------
     suspend fun armement(): EtatArmement = get("/plugins/$PLUGIN_ARMEMENT/etat")
 
+    /** Attente longue (Flux 0.14.1+) : rend la main dès que l'état de l'alarme change sur le PC Flux. */
+    suspend fun armementAttente(version: Long?, delai: Int = 40): SignalPlugin =
+        get(if (version == null) "/plugins/$PLUGIN_ARMEMENT/attente"
+            else "/plugins/$PLUGIN_ARMEMENT/attente?version=$version&delai=$delai", clientLong)
+
     /** action : "armer" ou "desarmer". secteurs vide = tous ceux autorisés pour ce code. */
     suspend fun armer(action: String, code: String, secteurs: List<String>): EtatArmement =
         envoyer("POST", "/plugins/$PLUGIN_ARMEMENT/action", buildJsonObject {

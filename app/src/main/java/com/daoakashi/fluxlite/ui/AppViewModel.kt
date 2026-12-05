@@ -441,8 +441,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val api = app.api() ?: return
         if (_armement.value.etat == null) _armement.value = _armement.value.copy(chargement = true)
         try {
-            _armement.value = _armement.value.copy(etat = api.armement(), chargement = false, erreur = null,
-                recuA = System.currentTimeMillis())
+            val etat = api.armement()
+            val recu = System.currentTimeMillis()
+            _armement.value = _armement.value.copy(etat = etat, chargement = false, erreur = null, recuA = recu)
+            com.daoakashi.fluxlite.alarme.SonsAlarme.mettreAJour(getApplication(), etat, recu)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -460,7 +462,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _armement.value = _armement.value.copy(envoi = true)
         try {
             val r = api.armer(action, code, secteurs)
-            _armement.value = EtatArmementUi(r, recuA = System.currentTimeMillis())
+            val recu = System.currentTimeMillis()
+            _armement.value = EtatArmementUi(r, recuA = recu)
+            com.daoakashi.fluxlite.alarme.SonsAlarme.mettreAJour(getApplication(), r, recu)
             r.message?.let { messages.tryEmit(it) }
             fini(true)
         } catch (e: Exception) {
