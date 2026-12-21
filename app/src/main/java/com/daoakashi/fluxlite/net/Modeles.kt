@@ -28,6 +28,8 @@ data class InfoServeur(
     @SerialName("relais_actif") val relaisActif: Boolean = false,
     /** Plugins de Flux qui ont une interface dans FluxLite (Flux 0.14+). */
     val plugins: List<PluginServeur> = emptyList(),
+    /** Flux 0.15+ : code par e-mail possible (mails réglés sur le PC Flux). */
+    @SerialName("mot_de_passe_oublie") val motDePasseOublie: Boolean = false,
 ) {
     val armement get() = plugins.any { it.id == PLUGIN_ARMEMENT }
 }
@@ -94,6 +96,14 @@ data class Profil(
     val sessions: List<SessionAppareil> = emptyList(),
     val serveur: String = "",
     val pilotage: Boolean = false,
+    // --- Flux 0.15+ : rôle, mot de passe provisoire, double authentification ---
+    val role: String = "utilisateur",
+    val admin: Boolean = false,
+    @SerialName("changer_mot_de_passe") val changerMotDePasse: Boolean = false,
+    @SerialName("provisoire_expire") val provisoireExpire: Double? = null,
+    @SerialName("deux_facteurs") val deuxFacteurs: List<String> = emptyList(),
+    @SerialName("deux_facteurs_requis") val deuxFacteursRequis: Boolean = false,
+    @SerialName("demandes_en_attente") val demandesEnAttente: Int = 0,
 ) {
     val initiales get() = "${prenom.firstOrNull() ?: ' '}${nom.firstOrNull() ?: ' '}".trim().uppercase()
 }
@@ -171,8 +181,103 @@ data class Journal(val journal: List<Evenement> = emptyList(), val dernier: Long
 @Serializable
 data class Attente(val evenements: List<Evenement> = emptyList(), val dernier: Long = 0)
 
+/**
+ * Réponse de /connexion. Flux 0.15+ peut demander une étape de plus avant d'ouvrir la session :
+ * « nouveau_mot_de_passe » (mot de passe provisoire) ou « deux_facteurs » (double authentification).
+ */
 @Serializable
-data class ReponseConnexion(val jeton: String, val compte: Profil)
+data class ReponseConnexion(
+    val jeton: String? = null,
+    val compte: Profil? = null,
+    val etape: String? = null,
+    val message: String? = null,
+    @SerialName("expire_le") val expireLe: Double? = null,
+    val methodes: List<String> = emptyList(),
+    val defi: String? = null,
+    val cles: List<CleConnue> = emptyList(),
+    @SerialName("mail_masque") val mailMasque: String? = null,
+)
+
+@Serializable
+data class CleConnue(val id: Int, val nom: String = "", val empreinte: String = "",
+                     @SerialName("cree_le") val creeLe: Double = 0.0,
+                     @SerialName("dernier_usage") val dernierUsage: Double? = null)
+
+/** Compte › Double authentification. */
+@Serializable
+data class EtatSecurite(
+    val totp: Boolean = false,
+    val mail: Boolean = false,
+    @SerialName("mail_possible") val mailPossible: Boolean = false,
+    @SerialName("mail_masque") val mailMasque: String = "",
+    val cles: List<CleConnue> = emptyList(),
+    @SerialName("codes_secours") val codesSecours: Int = 0,
+    val requis: Boolean = false,
+    val politique: String = "facultative",
+) {
+    val actif get() = totp || mail || cles.isNotEmpty()
+}
+
+@Serializable
+data class PreparationTotp(val secret: String, @SerialName("secret_groupe") val secretGroupe: String = "",
+                           val lien: String = "")
+
+@Serializable
+data class ReponseSecurite(
+    val message: String? = null,
+    @SerialName("codes_secours_nouveaux") val codesSecoursNouveaux: List<String>? = null,
+    val totp: Boolean = false,
+    val mail: Boolean = false,
+    val cles: List<CleConnue> = emptyList(),
+)
+
+@Serializable
+data class ReponseCode(val ok: Boolean = false, val message: String? = null,
+                       @SerialName("mail_masque") val mailMasque: String? = null, val envoi: Boolean = true)
+
+// --- administration d'un PC Flux (comptes « Administrateur », Flux 0.15+) ---
+@Serializable
+data class CompteAdmin(
+    val id: Int,
+    val mail: String,
+    val nom: String = "",
+    val prenom: String = "",
+    val societe: String = "",
+    @SerialName("entreprise_id") val entrepriseId: Int? = null,
+    val entreprise: String? = null,
+    val statut: String = "actif",
+    val role: String = "utilisateur",
+    val pilotage: Boolean = false,
+    @SerialName("cree_le") val creeLe: Double = 0.0,
+    @SerialName("derniere_connexion") val derniereConnexion: Double? = null,
+    val appareil: String? = null,
+    val sessions: Int = 0,
+    @SerialName("provisoire_expire") val provisoireExpire: Double? = null,
+    @SerialName("deux_facteurs") val deuxFacteurs: Boolean = false,
+) {
+    val nomComplet get() = "$prenom $nom".trim().ifBlank { mail }
+}
+
+@Serializable
+data class EntrepriseAdmin(val id: Int, val nom: String)
+
+@Serializable
+data class EtatAdmin(
+    val serveur: String = "",
+    val comptes: List<CompteAdmin> = emptyList(),
+    val entreprises: List<EntrepriseAdmin> = emptyList(),
+    val attente: Int = 0,
+    @SerialName("provisoire_heures") val provisoireHeures: Int = 72,
+)
+
+@Serializable
+data class ReponseAdmin(
+    val ok: Boolean = false,
+    val message: String? = null,
+    val compte: CompteAdmin? = null,
+    @SerialName("mot_de_passe_provisoire") val motDePasseProvisoire: String? = null,
+    @SerialName("expire_le") val expireLe: Double? = null,
+)
 
 @Serializable
 data class Reponse(

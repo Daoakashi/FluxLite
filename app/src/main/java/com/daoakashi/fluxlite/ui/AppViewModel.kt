@@ -12,6 +12,15 @@ import com.daoakashi.fluxlite.data.ServeurEnregistre
 import com.daoakashi.fluxlite.data.idCamera
 import com.daoakashi.fluxlite.net.Api
 import com.daoakashi.fluxlite.net.Camera
+import com.daoakashi.fluxlite.net.EtatAdmin
+import com.daoakashi.fluxlite.net.EtatSecurite
+import com.daoakashi.fluxlite.net.PreparationTotp
+import com.daoakashi.fluxlite.net.ReponseAdmin
+import com.daoakashi.fluxlite.net.ReponseConnexion
+import com.daoakashi.fluxlite.net.ReponseSecurite
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.daoakashi.fluxlite.net.CleServeur
 import com.daoakashi.fluxlite.net.ErreurApi
 import com.daoakashi.fluxlite.net.EtatArmement
@@ -75,6 +84,23 @@ data class EtatJournal(
     val erreur: String? = null,
     val filtreCamera: String? = null,
 )
+
+/**
+ * Connexion en cours entre deux étapes (Flux 0.15+) : mot de passe provisoire à remplacer, puis double
+ * authentification. Le mot de passe reste en mémoire le temps de ces étapes seulement.
+ */
+data class ConnexionEnCours(
+    val mail: String,
+    val motDePasse: String,
+    val rester: Boolean,
+    val etape: String = "",
+    val reponse: ReponseConnexion = ReponseConnexion(),
+    val nouveauMotDePasse: String? = null,
+    val erreur: String? = null,
+)
+
+/** Un PC Flux où le compte est administrateur (écran Administration). */
+data class AdminServeur(val cle: String, val nom: String, val etat: EtatAdmin? = null, val erreur: String? = null)
 
 /** Données d'appairage lues dans le QR code (ou le lien fluxlite://). relais : propre au PC Flux, souvent vide. */
 data class Appairage(val hotes: List<String>, val port: Int, val cle: String, val nom: String, val relais: String = "")
@@ -225,16 +251,97 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- compte ----------------------------------------------------------------------------
-    fun connexion(mail: String, motDePasse: String) = lancer {
+    private val _connexionEnCours = MutableStateFlow<ConnexionEnCours?>(null)
+    val connexionEnCours = _connexionEnCours.asStateFlow()
+
+    fun connexion(mail: String, motDePasse: String, rester: Boolean = true) = lancer {
+        poursuivreConnexion(ConnexionEnCours(mail.trim(), motDePasse, rester), null)
+    }
+
+    /** Étape « nouveau mot de passe » : remplace le mot de passe provisoire. */
+    fun choisirNouveauMotDePasse(nouveau: String) = lancer {
+        val cc = _connexionEnCours.value ?: return@lancer
+        poursuivreConnexion(cc.copy(nouveauMotDePasse = nouveau), null)
+    }
+
+    /** Étape « double authentification » : code de l'appli, code reçu par e-mail ou code de secours. */
+    fun envoyerCode(methode: String, code: String) = lancer {
+        val cc = _connexionEnCours.value ?: return@lancer
+        poursuivreConnexion(cc, buildJsonObject { put("methode", methode); put("code", code.trim()) })
+    }
+
+    /** Étape « double authentification » par la clé du téléphone : défi signé après l'empreinte. */
+    fun envoyerSignature(cleId: Int, defi: String, signature: String) = lancer {
+        val cc = _connexionEnCours.value ?: return@lancer
+        poursuivreConnexion(cc, buildJsonObject {
+            put("methode", "cle"); put("cle_id", cleId); put("defi", defi); put("signature", signature)
+        })
+    }
+
+    fun demanderCodeMail() = lancer {
+        val cc = _connexionEnCours.value ?: return@lancer
         val s = reglages.maintenant().serveur ?: return@lancer
-        val r = Api(s).connexion(mail.trim(), motDePasse)
-        reglages.enregistrerJeton(r.jeton)
+        val r = Api(s).codeConnexion(cc.mail, cc.motDePasse)
+        messages.tryEmit(r.message ?: "Code envoyé à ${r.mailMasque ?: "votre adresse"}.")
+    }
+
+    fun annulerConnexion() {
+        _connexionEnCours.value = null
+    }
+
+    private suspend fun poursuivreConnexion(cc: ConnexionEnCours, preuve: JsonObject?) {
+        val s = reglages.maintenant().serveur ?: return
+        val r = try {
+            Api(s).connexion(cc.mail, cc.motDePasse, cc.nouveauMotDePasse, preuve, cc.rester)
+        } catch (e: ErreurApi) {
+            when {
+                // code faux : on reste sur l'étape pour réessayer
+                preuve != null && e.code == 401 && cc.etape == "deux_facteurs" -> {
+                    _connexionEnCours.value = cc.copy(erreur = e.message); return
+                }
+                e.statut == "nouveau_mot_de_passe" -> {
+                    _connexionEnCours.value = cc.copy(etape = "nouveau_mot_de_passe", nouveauMotDePasse = null, erreur = e.message)
+                    return
+                }
+                else -> { _connexionEnCours.value = null; throw e }
+            }
+        }
+        when (r.etape) {
+            null -> {
+                _connexionEnCours.value = null
+                terminerConnexion(s, r.jeton ?: throw ErreurApi(500, "Réponse incomplète du serveur."),
+                    r.compte ?: throw ErreurApi(500, "Réponse incomplète du serveur."), cc.nouveauMotDePasse != null)
+            }
+            "nouveau_mot_de_passe", "deux_facteurs" -> _connexionEnCours.value = cc.copy(etape = r.etape, reponse = r, erreur = null)
+            else -> { _connexionEnCours.value = null; throw ErreurApi(400, "Mettez FluxLite à jour pour vous connecter à ce serveur.") }
+        }
+    }
+
+    private suspend fun terminerConnexion(s: com.daoakashi.fluxlite.net.Serveur, jeton: String, compte: Profil, nouveauMdp: Boolean) {
+        reglages.enregistrerJeton(jeton)
         reglages.terminerAjout()
-        var p = r.compte
-        if (p.cguVersion != CGU_VERSION) p = Api(s, r.jeton).modifierProfil(cguVersion = CGU_VERSION)
+        var p = compte
+        if (p.cguVersion != CGU_VERSION) p = Api(s, jeton).modifierProfil(cguVersion = CGU_VERSION)
         _profil.value = p
+        if (nouveauMdp) messages.tryEmit("Votre mot de passe est enregistré.")
+        if (p.deuxFacteursRequis) messages.tryEmit("Votre responsable demande la double authentification : activez-la dans Compte › Sécurité.")
         resetDernier()  // repartir du présent : pas d'avalanche d'anciennes alertes à la connexion
         redemarrerVeille()
+    }
+
+    // --- mot de passe oublié (code par e-mail, Flux 0.15+) ------------------------------------------
+    fun motDePasseOublie(mail: String, envoye: () -> Unit) = lancer {
+        val s = reglages.maintenant().serveur ?: return@lancer
+        val r = Api(s).motDePasseOublie(mail.trim())
+        messages.tryEmit(r.message ?: "Si cette adresse a un compte, un code vient d'y être envoyé.")
+        if (r.envoi) envoye()
+    }
+
+    fun validerOubli(mail: String, code: String, nouveau: String, fini: () -> Unit) = lancer {
+        val s = reglages.maintenant().serveur ?: return@lancer
+        val r = Api(s).motDePasseOublieValider(mail.trim(), code.trim(), nouveau)
+        messages.tryEmit(r.message ?: "Mot de passe changé : connectez-vous avec le nouveau.")
+        fini()
     }
 
     private suspend fun resetDernier() {
@@ -364,6 +471,81 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         reglages.enregistrerJeton(null)
         _profil.value = null
         messages.tryEmit(r.message ?: "Compte supprimé.")
+    }
+
+    // --- double authentification (Compte › Sécurité) ------------------------------------------------
+    private val _securite = MutableStateFlow<EtatSecurite?>(null)
+    val securite = _securite.asStateFlow()
+
+    /** Codes de secours à montrer une seule fois. */
+    val codesSecours = MutableStateFlow<List<String>?>(null)
+
+    fun chargerSecurite() = viewModelScope.launch {
+        try {
+            _securite.value = app.api()?.securite()
+        } catch (e: Exception) {
+            if (e is ErreurApi && e.code == 404) _securite.value = null  // PC Flux plus ancien que 0.15
+            else if (e is ErreurApi) gererErreur(e)
+        }
+    }
+
+    fun preparerTotp(pret: (PreparationTotp) -> Unit) = lancer {
+        app.api()?.preparerTotp()?.let(pret)
+    }
+
+    fun reglerSecurite(route: String, motDePasse: String, champs: JsonObject = JsonObject(emptyMap()),
+                       apres: (ReponseSecurite) -> Unit = {}) = lancer {
+        val r = app.api()?.reglerSecurite(route, motDePasse, champs) ?: return@lancer
+        r.message?.let { messages.tryEmit(it) }
+        r.codesSecoursNouveaux?.let { codesSecours.value = it }
+        apres(r)
+        _securite.value = app.api()?.securite()
+        chargerProfil()
+    }
+
+    /** Clé publique et nom de ce téléphone, pour la clé de double authentification. */
+    suspend fun cleServeurCourant(): String? = reglages.maintenant().serveur?.cle
+
+    // --- administration des PC Flux où ce compte est administrateur ------------------------------------
+    private val _admin = MutableStateFlow<List<AdminServeur>>(emptyList())
+    val admin = _admin.asStateFlow()
+    private val _adminCharge = MutableStateFlow(false)
+    val adminCharge = _adminCharge.asStateFlow()
+
+    fun chargerAdmin() = viewModelScope.launch {
+        val e = reglages.maintenant()
+        val serveurs = listOfNotNull(e.serveur?.let { it.cle to it.nom }) +
+            e.autres.filter { it.jeton != null }.map { it.serveur.cle to it.serveur.nom }
+        val liste = mutableListOf<AdminServeur>()
+        for ((cle, nom) in serveurs) {
+            val api = app.apiDe(cle) ?: continue
+            try {
+                val a = api.admin()
+                liste += AdminServeur(cle, a.serveur.ifBlank { nom }, a)
+            } catch (ex: ErreurApi) {
+                // 403 sans statut : pas administrateur ici ; 404 : PC Flux plus ancien que 0.15
+                if (ex.statut == "deux_facteurs_requis") liste += AdminServeur(cle, nom, null, ex.message)
+            } catch (ex: Exception) {
+                // PC injoignable : on garde la dernière liste connue pour ce serveur
+                _admin.value.firstOrNull { it.cle == cle }?.let { liste += it.copy(erreur = messageErreur(ex)) }
+            }
+        }
+        _admin.value = liste
+        _adminCharge.value = true
+    }
+
+    fun actionAdmin(cle: String, compteId: Int, action: String, champs: JsonObject = JsonObject(emptyMap()),
+                    apres: (ReponseAdmin) -> Unit = {}) = lancer {
+        val api = app.apiDe(cle) ?: return@lancer
+        val r = api.actionAdmin(compteId, action, champs)
+        if (r.motDePasseProvisoire == null) messages.tryEmit(r.message ?: "C'est fait.")
+        apres(r)
+        try {
+            val a = api.admin()
+            _admin.value = _admin.value.map { if (it.cle == cle) it.copy(etat = a, erreur = null) else it }
+        } catch (_: Exception) {
+        }
+        if (cle == reglages.maintenant().serveur?.cle) chargerProfil()
     }
 
     // --- caméras -----------------------------------------------------------------------------

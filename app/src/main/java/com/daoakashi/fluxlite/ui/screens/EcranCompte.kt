@@ -84,6 +84,8 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     val portee = rememberCoroutineScope()
     var dialogue by remember { mutableStateOf<Dialogue?>(null) }
     var autreChoisi by remember { mutableStateOf<com.daoakashi.fluxlite.data.ServeurEnregistre?>(null) }
+    var administration by remember { mutableStateOf(false) }
+    val admins by vm.admin.collectAsState()
     val e = etat ?: return
 
     // Permissions et batterie relues à chaque retour sur l'écran
@@ -92,6 +94,7 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         vm.chargerProfil()
+        vm.chargerAdmin()
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             notifOk = Notifications.autorisees(contexte)
             batterieOk = contexte.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(contexte.packageName)
@@ -138,6 +141,15 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
                 }
             }
 
+            if (profil?.changerMotDePasse == true) {
+                Spacer(Modifier.height(10.dp))
+                Carte {
+                    LigneReglage(Ico.ATTENTION, "Mot de passe provisoire", "Choisissez votre propre mot de passe" +
+                        (profil?.provisoireExpire?.let { " avant le ${date(it)}" } ?: ""), couleur = c.attention,
+                        onClick = { dialogue = Dialogue.MOT_DE_PASSE })
+                }
+            }
+
             Section("Profil")
             Carte {
                 LigneReglage(Ico.CRAYON, "Modifier mon nom", profil?.let { "${it.prenom} ${it.nom}" }, onClick = { dialogue = Dialogue.PROFIL })
@@ -155,6 +167,20 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
                 if ((profil?.sessions?.size ?: 0) > 1) {
                     Spacer(Modifier.height(6.dp))
                     Bouton("Déconnecter mes autres appareils", { vm.revoquer(null) }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.TELEPHONE)
+                }
+            }
+
+            CarteDoubleAuthentification(vm)
+
+            // --- administration : PC Flux où ce compte est « Administrateur » ---
+            if (admins.isNotEmpty() || profil?.admin == true) {
+                val attente = admins.sumOf { it.etat?.attente ?: 0 }
+                Section("Administration")
+                Carte {
+                    LigneReglage(Ico.BOUCLIER, "Gérer les comptes",
+                        (if (attente > 0) "$attente demande(s) de connexion en attente · " else "") +
+                            "${admins.size.coerceAtLeast(1)} PC Flux",
+                        couleur = if (attente > 0) c.attention else c.texte, onClick = { administration = true })
                 }
             }
 
@@ -289,6 +315,10 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
             EcranCgu(info, {}, null, surFermer = { dialogue = null })
         }
         null -> Unit
+    }
+    if (administration) androidx.compose.ui.window.Dialog({ administration = false },
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        EcranAdmin(vm) { administration = false; vm.chargerAdmin() }
     }
     autreChoisi?.let { a ->
         AlertDialog(

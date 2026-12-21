@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -127,6 +129,8 @@ fun Champ(
     aide: String? = null,
     erreur: Boolean = false,
     lignes: Int = 1,
+    /** Remplissage automatique (gestionnaire de mots de passe d'Android) : identifiant, mot de passe… */
+    remplissage: androidx.compose.ui.autofill.ContentType? = null,
 ) {
     val c = Flux.c
     var visible by remember { mutableStateOf(false) }
@@ -153,7 +157,8 @@ fun Champ(
             unfocusedLabelColor = c.texte2, cursorColor = c.accent, focusedContainerColor = c.surface,
             unfocusedContainerColor = c.surface, focusedTextColor = c.texte, unfocusedTextColor = c.texte,
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(
+            if (remplissage != null) Modifier.semantics { contentType = remplissage } else Modifier),
     )
 }
 

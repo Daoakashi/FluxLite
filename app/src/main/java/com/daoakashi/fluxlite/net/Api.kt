@@ -196,11 +196,48 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
             put("version_app", BuildConfig.VERSION_NAME)
         })
 
-    suspend fun connexion(mail: String, motDePasse: String): ReponseConnexion =
+    /**
+     * Connexion en une ou plusieurs étapes (Flux 0.15+) : le serveur peut demander un nouveau mot de passe
+     * (mot de passe provisoire) puis une preuve de double authentification avant d'ouvrir la session.
+     * preuve : {"methode": "totp"|"mail"|"secours"|"cle", "code"…} ou, pour la clé, cle_id + defi + signature.
+     */
+    suspend fun connexion(mail: String, motDePasse: String, nouveauMotDePasse: String? = null,
+                          preuve: JsonObject? = null, resterConnecte: Boolean = true): ReponseConnexion =
         envoyer("POST", "/connexion", buildJsonObject {
             put("mail", mail); put("mot_de_passe", motDePasse); put("appareil", appareilCourant())
             put("version_app", BuildConfig.VERSION_NAME)
+            put("capacites", JsonArray(listOf(JsonPrimitive("provisoire"), JsonPrimitive("deux_facteurs"))))
+            put("rester_connecte", resterConnecte)
+            nouveauMotDePasse?.let { put("nouveau_mot_de_passe", it) }
+            preuve?.let { put("deux_facteurs", it) }
         })
+
+    /** Code de connexion par e-mail (double authentification). */
+    suspend fun codeConnexion(mail: String, motDePasse: String): ReponseCode =
+        envoyer("POST", "/connexion/code", buildJsonObject { put("mail", mail); put("mot_de_passe", motDePasse) })
+
+    suspend fun motDePasseOublie(mail: String): ReponseCode =
+        envoyer("POST", "/mot_de_passe_oublie", buildJsonObject { put("mail", mail) })
+
+    suspend fun motDePasseOublieValider(mail: String, code: String, nouveau: String): Reponse =
+        envoyer("POST", "/mot_de_passe_oublie/valider", buildJsonObject {
+            put("mail", mail); put("code", code); put("nouveau", nouveau)
+        })
+
+    // --- double authentification (Compte › Sécurité) -----------------------------------------
+    suspend fun securite(): EtatSecurite = get("/compte/securite")
+
+    suspend fun preparerTotp(): PreparationTotp = envoyer("POST", "/compte/totp/preparer", JsonObject(emptyMap()))
+
+    /** route : "totp/activer", "totp/desactiver", "cles", "cles/supprimer", "double_mail", "codes_secours". */
+    suspend fun reglerSecurite(route: String, motDePasse: String, champs: JsonObject = JsonObject(emptyMap())): ReponseSecurite =
+        envoyer("POST", "/compte/$route", JsonObject(champs + ("mot_de_passe" to JsonPrimitive(motDePasse))))
+
+    // --- administration de ce PC Flux (comptes « Administrateur ») -------------------------------
+    suspend fun admin(): EtatAdmin = get("/admin")
+
+    suspend fun actionAdmin(compteId: Int, action: String, champs: JsonObject = JsonObject(emptyMap())): ReponseAdmin =
+        envoyer("POST", "/admin/comptes/$compteId", JsonObject(champs + ("action" to JsonPrimitive(action))))
 
     suspend fun deconnexion(): Reponse = envoyer("POST", "/deconnexion", JsonObject(emptyMap()))
 
