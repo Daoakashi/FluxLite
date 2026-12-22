@@ -38,6 +38,8 @@ import com.daoakashi.fluxlite.ui.Etape
 import com.daoakashi.fluxlite.ui.icons.LogoVagues
 import com.daoakashi.fluxlite.ui.lireLienAppairage
 import com.daoakashi.fluxlite.ui.screens.EcranAppairage
+import com.daoakashi.fluxlite.ui.screens.EcranBienvenue
+import com.daoakashi.fluxlite.ui.screens.EcranEnregistreurs
 import com.daoakashi.fluxlite.ui.screens.EcranCgu
 import com.daoakashi.fluxlite.ui.screens.EcranConnexion
 import com.daoakashi.fluxlite.ui.screens.EcranPrincipal
@@ -76,12 +78,21 @@ class MainActivity : ComponentActivity() {
                     AnimatedContent(etape, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "etape") { e ->
                         when (e) {
                             Etape.CHARGEMENT -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LogoVagues(taille = 72.dp) }
-                            Etape.APPAIRAGE -> EcranAppairage(vm)
+                            Etape.COMPTE -> EcranBienvenue(vm)
+                            Etape.APPAIRAGE -> EcranEnregistreurs(vm)
                             Etape.CGU -> EcranCgu(info, { vm.accepterCgu() }, { vm.oublierServeur() })
                             Etape.CONNEXION -> EcranConnexion(vm)
                             Etape.PRINCIPAL -> EcranPrincipal(vm)
                         }
                     }
+                    val maj by com.daoakashi.fluxlite.update.MiseAJour.etat.collectAsState()
+                    val obligatoire = when (val m = maj) {
+                        is com.daoakashi.fluxlite.update.EtatMaj.Disponible -> m.v.obligatoire
+                        is com.daoakashi.fluxlite.update.EtatMaj.Telechargement -> m.v.obligatoire
+                        is com.daoakashi.fluxlite.update.EtatMaj.Installation -> m.v.obligatoire
+                        else -> false
+                    }
+                    if (obligatoire) com.daoakashi.fluxlite.ui.screens.MiseAJourObligatoire(maj)
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = 90.dp)) { d ->
                         Snackbar(shape = RoundedCornerShape(16.dp), containerColor = Flux.c.surface2, contentColor = Flux.c.texte,

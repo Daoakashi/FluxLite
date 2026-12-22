@@ -84,8 +84,8 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     val portee = rememberCoroutineScope()
     var dialogue by remember { mutableStateOf<Dialogue?>(null) }
     var autreChoisi by remember { mutableStateOf<com.daoakashi.fluxlite.data.ServeurEnregistre?>(null) }
-    var administration by remember { mutableStateOf(false) }
-    val admins by vm.admin.collectAsState()
+    var gererAcces by remember { mutableStateOf<com.daoakashi.fluxlite.net.MachineFlux?>(null) }
+    val moi by vm.moi.collectAsState()
     val e = etat ?: return
 
     // Permissions et batterie relues à chaque retour sur l'écran
@@ -94,21 +94,15 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         vm.chargerProfil()
-        vm.chargerAdmin()
+        vm.chargerMoi()
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             notifOk = Notifications.autorisees(contexte)
             batterieOk = contexte.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(contexte.packageName)
         }
     }
     val demandeNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifOk = it }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) portee.launch {
-            val json = vm.exporterDonnees() ?: return@launch
-            runCatching { contexte.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) } }
-                .onSuccess { vm.messages.tryEmit("Vos données ont été exportées.") }
-                .onFailure { vm.messages.tryEmit("Export impossible : ${it.message}") }
-        }
-    }
+    @Suppress("UNUSED_VARIABLE") val p_ = portee
+    val machine = moi?.machines?.firstOrNull { it.cle == e.serveur?.cle }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(rememberScrollState())
@@ -116,71 +110,59 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
             Text("Compte", style = MaterialTheme.typography.headlineMedium, color = c.texte, modifier = Modifier.padding(start = 4.dp))
             Spacer(Modifier.height(14.dp))
 
-            // --- carte d'identité ---------------------------------------------------------------
+            // --- compte Flux ------------------------------------------------------------------------
+            val compte = moi?.compte
             Carte {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(64.dp).clip(CircleShape)
                         .background(Brush.linearGradient(listOf(c.accent, c.personne))).padding(3.dp)
                         .clip(CircleShape).background(c.surface), contentAlignment = Alignment.Center) {
-                        Text(profil?.initiales ?: "·", style = MaterialTheme.typography.titleLarge, color = c.texte)
+                        Text(compte?.let { "${it.prenom.firstOrNull() ?: ' '}${it.nom.firstOrNull() ?: ' '}".trim().uppercase() } ?: "·",
+                            style = MaterialTheme.typography.titleLarge, color = c.texte)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(profil?.let { "${it.prenom} ${it.nom}" } ?: "…", style = MaterialTheme.typography.titleLarge, color = c.texte)
-                        Text(profil?.mail ?: "", style = MaterialTheme.typography.bodySmall, color = c.texte2)
+                        Text(compte?.nomComplet ?: "…", style = MaterialTheme.typography.titleLarge, color = c.texte)
+                        Text(compte?.email ?: e.compteMail, style = MaterialTheme.typography.bodySmall, color = c.texte2)
                         Spacer(Modifier.height(6.dp))
                         Row {
-                            Puce(profil?.entreprise ?: "Sans entreprise", if (profil?.entreprise != null) c.succes else c.attention,
-                                fond = c.surface2)
-                            if (profil?.pilotage == true) {
+                            Puce(com.daoakashi.fluxlite.net.LIBELLES_ROLES[machine?.role ?: profil?.role] ?: "Membre", c.accentVif, fond = c.surface2)
+                            if (compte?.deuxFacteurs == true) {
                                 Spacer(Modifier.width(6.dp))
-                                Puce("Pilotage autorisé", c.accentVif, fond = c.surface2)
+                                Puce("Double authentification", c.succes, fond = c.surface2)
                             }
                         }
                     }
                 }
             }
 
-            if (profil?.changerMotDePasse == true) {
-                Spacer(Modifier.height(10.dp))
-                Carte {
-                    LigneReglage(Ico.ATTENTION, "Mot de passe provisoire", "Choisissez votre propre mot de passe" +
-                        (profil?.provisoireExpire?.let { " avant le ${date(it)}" } ?: ""), couleur = c.attention,
-                        onClick = { dialogue = Dialogue.MOT_DE_PASSE })
+            // --- cet enregistreur : droits et accès ----------------------------------------------------
+            Section("Cet enregistreur")
+            Carte {
+                LigneReglage(Ico.CLE, "Mes droits ici", resumeDroits(machine?.role ?: profil?.role ?: "membre",
+                    machine?.droits ?: profil?.droits ?: com.daoakashi.fluxlite.net.Droits()))
+                if (machine?.gere == true) {
+                    LigneReglage(Ico.BOUCLIER, "Gérer les accès", "Inviter, droits caméra par caméra, retirer",
+                        onClick = { gererAcces = machine })
+                }
+                if (machine != null && machine.role != "detenteur") {
+                    LigneReglage(Ico.SORTIE, "Quitter cet enregistreur", "Vous n'y aurez plus accès", couleur = c.danger,
+                        onClick = { vm.quitterMachine(machine) })
                 }
             }
 
-            Section("Profil")
-            Carte {
-                LigneReglage(Ico.CRAYON, "Modifier mon nom", profil?.let { "${it.prenom} ${it.nom}" }, onClick = { dialogue = Dialogue.PROFIL })
-                LigneReglage(Ico.INFO, "Compte créé le", date(profil?.creeLe))
-            }
+            CarteSecuriteCompte(vm)
 
-            Section("Sécurité")
-            Carte {
-                LigneReglage(Ico.CADENAS, "Changer de mot de passe", "Vos autres appareils seront déconnectés",
-                    onClick = { dialogue = Dialogue.MOT_DE_PASSE })
-                HorizontalDivider(color = c.trait.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 6.dp))
-                Text("Appareils connectés", style = MaterialTheme.typography.titleSmall, color = c.texte,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp))
-                for (s in profil?.sessions.orEmpty()) LigneSession(s) { vm.revoquer(s.id) }
-                if ((profil?.sessions?.size ?: 0) > 1) {
-                    Spacer(Modifier.height(6.dp))
-                    Bouton("Déconnecter mes autres appareils", { vm.revoquer(null) }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.TELEPHONE)
-                }
-            }
-
-            CarteDoubleAuthentification(vm)
-
-            // --- administration : PC Flux où ce compte est « Administrateur » ---
-            if (admins.isNotEmpty() || profil?.admin == true) {
-                val attente = admins.sumOf { it.etat?.attente ?: 0 }
-                Section("Administration")
+            val invitations = moi?.invitations.orEmpty()
+            if (invitations.isNotEmpty()) {
+                Section("Invitations reçues")
                 Carte {
-                    LigneReglage(Ico.BOUCLIER, "Gérer les comptes",
-                        (if (attente > 0) "$attente demande(s) de connexion en attente · " else "") +
-                            "${admins.size.coerceAtLeast(1)} PC Flux",
-                        couleur = if (attente > 0) c.attention else c.texte, onClick = { administration = true })
+                    for (i in invitations) LigneReglage(Ico.MAIL, i.machine, "${i.invitePar ?: "Invitation"} · ${resumeDroits(i.role, i.droits)}") {
+                        Row {
+                            TextButton({ vm.repondreInvitation(i.id, true) }) { Text("Accepter") }
+                            TextButton({ vm.repondreInvitation(i.id, false) }) { Text("Refuser", color = c.texte2) }
+                        }
+                    }
                 }
             }
 
@@ -216,10 +198,8 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
                 }
                 LigneReglage(Ico.BOUCLIER, "Conditions d'utilisation et RGPD", "Version acceptée : ${profil?.cguVersion ?: e.cguAcceptee ?: "—"}",
                     onClick = { dialogue = Dialogue.CGU })
-                LigneReglage(Ico.TELECHARGER, "Exporter mes données", "Fichier JSON (droit d'accès et de portabilité)",
-                    onClick = { export.launch("fluxlite-mes-donnees.json") })
-                LigneReglage(Ico.POUBELLE, "Supprimer mon compte", "Définitif : efface vos données du serveur",
-                    couleur = c.danger, onClick = { dialogue = Dialogue.SUPPRESSION })
+                LigneReglage(Ico.TELECHARGER, "Mes données (RGPD)", "Accès ou effacement de votre compte : écrivez-nous (Feedback)",
+                    onClick = { dialogue = Dialogue.FEEDBACK })
             }
 
             Section("Serveurs Flux")
@@ -289,7 +269,7 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
                 }
             }
             Spacer(Modifier.height(22.dp))
-            Bouton("Se déconnecter", { dialogue = Dialogue.DECONNEXION }, Modifier.fillMaxWidth(), StyleBouton.DANGER, Ico.SORTIE)
+            Bouton("Se déconnecter du compte Flux", { dialogue = Dialogue.DECONNEXION }, Modifier.fillMaxWidth(), StyleBouton.DANGER, Ico.SORTIE)
             Text("FluxLite · application compagnon de Flux\nConnexion chiffrée, liée à la clé de votre serveur\n" +
                 "© 2026 DMS Security · logiciel libre (GNU AGPL-3.0), sans garantie\nDéveloppé avec l'aide d'outils " +
                 "d'intelligence artificielle. Aucune image n'est envoyée à un service d'IA.\n\n" + CREDITS_IA,
@@ -299,13 +279,9 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     }
 
     when (dialogue) {
-        Dialogue.PROFIL -> DialogueProfil(profil?.prenom.orEmpty(), profil?.nom.orEmpty(), { dialogue = null }) { p, n ->
-            vm.modifierProfil(p, n); dialogue = null
-        }
-        Dialogue.MOT_DE_PASSE -> DialogueMotDePasse({ dialogue = null }) { a, n -> vm.changerMotDePasse(a, n) { dialogue = null } }
-        Dialogue.SUPPRESSION -> DialogueSuppression({ dialogue = null }) { m -> vm.supprimerCompte(m); dialogue = null }
+        Dialogue.PROFIL, Dialogue.MOT_DE_PASSE, Dialogue.SUPPRESSION -> dialogue = null
         Dialogue.DECONNEXION -> Confirmation("Se déconnecter ?", "Vous ne recevrez plus d'alertes sur ce téléphone jusqu'à " +
-            "votre prochaine connexion.", "Se déconnecter", { dialogue = null }) { vm.deconnexion(); dialogue = null }
+            "votre prochaine connexion à votre compte Flux.", "Se déconnecter", { dialogue = null }) { vm.deconnexionCompte(); dialogue = null }
         Dialogue.SERVEUR -> Confirmation("Retirer ce serveur ?", "FluxLite oubliera ce serveur, sa clé et votre session " +
             "(votre compte là-bas n'est pas supprimé). Pour le retrouver, il faudra scanner à nouveau son QR code.",
             "Retirer", { dialogue = null }) { vm.oublierServeur(); dialogue = null }
@@ -316,9 +292,10 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
         }
         null -> Unit
     }
-    if (administration) androidx.compose.ui.window.Dialog({ administration = false },
-        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        EcranAdmin(vm) { administration = false; vm.chargerAdmin() }
+    gererAcces?.let { m ->
+        androidx.compose.ui.window.Dialog({ gererAcces = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            EcranAcces(vm, m) { gererAcces = null; vm.chargerMoi() }
+        }
     }
     autreChoisi?.let { a ->
         AlertDialog(

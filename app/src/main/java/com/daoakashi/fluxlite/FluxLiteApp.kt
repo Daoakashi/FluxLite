@@ -1,5 +1,11 @@
 package com.daoakashi.fluxlite
 
+import com.daoakashi.fluxlite.net.ApiCentral
+import com.daoakashi.fluxlite.net.ErreurApi
+import com.daoakashi.fluxlite.securite.CleAppareil
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
@@ -41,6 +47,9 @@ class FluxLiteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         reglages = Reglages(this)
+        Api.renouveleur = { cle, refuse ->
+            kotlinx.coroutines.runBlocking { runCatching { ouvrirSession(cle, refuse) }.getOrNull() }
+        }
         Notifications.creerCanaux(this)
         Relais.definirEcouteur { _, r -> route.value = r }
         // Adresses du relais : celles déjà connues tout de suite, puis l'adresse publiée sur le site.
@@ -78,6 +87,65 @@ class FluxLiteApp : Application() {
         }.getOrNull() ?: return  // site injoignable : on garde la dernière adresse connue
         if (texte != reglages.maintenant().relaisSite) reglages.relaisSite(texte)
         Relais.definirSite(texte)
+    }
+
+    // --- FluxLite 2 : compte sur le serveur Flux et sessions par laissez-passer ----------------------------
+    suspend fun adresseCentral(): String = reglages.maintenant().central.ifBlank { BuildConfig.CENTRAL_URL }
+
+    /** Client du serveur Flux avec la session du compte (ou sans, pour l'inscription et la connexion). */
+    suspend fun central(avecCompte: Boolean = true): ApiCentral {
+        val e = reglages.maintenant()
+        if (avecCompte && e.compteJeton == null) throw ErreurApi(401, "Connectez-vous à votre compte Flux.", "session")
+        return ApiCentral(adresseCentral(), if (avecCompte) e.compteJeton else null)
+    }
+
+    private val verrouSession = Mutex()
+    @Volatile var idsMachines: Map<String, Int> = emptyMap()
+
+    /** Laissez-passer pour l'enregistreur `cle` : demandé au serveur Flux, ou le dernier reçu (sans Internet, 24 h). */
+    suspend fun laissezPasser(cle: String): String {
+        val c = central()
+        try {
+            val id = idsMachines[cle] ?: c.moi().machines.also { l -> idsMachines = l.associate { it.cle to it.id } }
+                .firstOrNull { it.cle == cle }?.id
+                ?: throw ErreurApi(403, "Vous n'avez pas encore accès à cet enregistreur.", "non_membre")
+            val lp = c.laissezPasser(id)
+            reglages.enregistrerPasse(cle, lp.laissezPasser, lp.expireLe)
+            return lp.laissezPasser
+        } catch (e: java.io.IOException) {
+            val (lp, exp) = reglages.passe(cle) ?: throw e
+            if (exp * 1000 < System.currentTimeMillis()) throw e
+            return lp
+        } catch (e: ErreurApi) {
+            if (e.code == 401 && e.statut == "session" && reglages.maintenant().compteJeton != null) {
+                reglages.oublierCompte()
+                sessionPerdue.tryEmit("Votre session Flux a expiré : reconnectez-vous.")
+            }
+            if (e.code == 403) { reglages.enregistrerPasse(cle, null); idsMachines = idsMachines - cle }
+            throw e
+        }
+    }
+
+    /**
+     * Ouvre (ou rouvre) la session sur le PC Flux `cle` : laissez-passer + défi signé par la clé de l'appareil.
+     * jetonRefuse : jeton que le PC vient de refuser (si un autre fil a déjà renouvelé, on rend le nouveau).
+     */
+    suspend fun ouvrirSession(cle: String, jetonRefuse: String? = null): String = verrouSession.withLock {
+        val e = reglages.maintenant()
+        val estCourant = e.serveur?.cle == cle
+        val actuel = if (estCourant) e.jeton else e.autres.firstOrNull { it.serveur.cle == cle }?.jeton
+        if (jetonRefuse != null && actuel != null && actuel != jetonRefuse) return@withLock actuel
+        val s = if (estCourant) e.serveur else e.autres.firstOrNull { it.serveur.cle == cle }?.serveur
+        s ?: throw ErreurApi(404, "Enregistreur inconnu sur ce téléphone.")
+        if (Relais.actif() == null) { Relais.definirPropre(e.relais); Relais.definirSite(e.relaisSite) }
+        val lp = laissezPasser(cle)
+        val api = Api(s)
+        val d = api.defi()
+        val sig = CleAppareil.signer(this, "fluxlite-acces:${d.defi}:$cle")
+        val r = api.connexionLaissezPasser(lp, CleAppareil.publique(this), d.defi, sig)
+        val jeton = r.jeton ?: throw ErreurApi(500, "Réponse incomplète du PC Flux.")
+        if (estCourant) reglages.enregistrerJeton(jeton) else reglages.majAutre(cle) { it.copy(jeton = jeton) }
+        jeton
     }
 
     /** Client connecté au serveur enregistré, ou null si pas encore appairé / connecté. */

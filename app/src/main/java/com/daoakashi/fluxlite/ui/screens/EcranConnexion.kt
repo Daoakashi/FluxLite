@@ -5,15 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import com.daoakashi.fluxlite.securite.CleTelephone
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,16 +17,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +49,7 @@ import com.daoakashi.fluxlite.ui.icons.LogoVagues
 import com.daoakashi.fluxlite.ui.theme.Flux
 
 private val RE_MAIL = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$")
+private typealias TypeRemplissage = androidx.compose.ui.autofill.ContentType
 
 /** Force du mot de passe de 0 à 1, et le conseil correspondant (règles du serveur : 10 caractères, lettre et chiffre). */
 fun forceMotDePasse(m: String): Pair<Float, String> {
@@ -77,233 +72,160 @@ fun forceMotDePasse(m: String): Pair<Float, String> {
 fun motDePasseAccepte(m: String) = m.length >= 10 && m.any { it.isLetter() } && m.any { it.isDigit() }
 
 @Composable
-fun EcranConnexion(vm: AppViewModel) {
+private fun Fond(contenu: @Composable () -> Unit) {
     val c = Flux.c
-    val etat by vm.etat.collectAsState()
-    val info by vm.info.collectAsState()
-    val occupe by vm.occupe.collectAsState()
-    val profilConnu by vm.profilConnu.collectAsState()
-    var onglet by rememberSaveable { mutableStateOf(0) }
-    var attente by rememberSaveable { mutableStateOf<String?>(null) }
-
     Box(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.accentDoux, c.fond, c.fond)))
             .windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)) {
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LogoVagues(taille = 46.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(etat?.serveur?.nom ?: "Flux", style = MaterialTheme.typography.titleLarge, color = c.texte)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icone(Ico.CADENAS, taille = 14.dp, couleur = c.succes)
-                        Spacer(Modifier.width(5.dp))
-                        Text("Connexion chiffrée · clé vérifiée", style = MaterialTheme.typography.bodySmall, color = c.succes)
-                    }
-                }
-            }
-            Spacer(Modifier.height(26.dp))
-            val enCours by vm.connexionEnCours.collectAsState()
-            if (enCours == null) {
-                Pilules(listOf(0 to "Se connecter", 1 to "Créer un compte"), onglet, { onglet = it; attente = null })
-                Spacer(Modifier.height(20.dp))
-            }
-            AnimatedContent(onglet, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "onglet") { o ->
-                if (o == 0) FormulaireConnexion(vm, occupe, profilConnu?.mail.orEmpty())
-                else if (attente != null) CompteEnAttente(attente!!) { onglet = 0; attente = null }
-                else FormulaireInscription(vm, occupe, info?.inscription != false, profilConnu) { message, actif -> if (!actif) attente = message }
-            }
-            // Compte sur un autre PC Flux : ses informations sont reprises pour créer le compte ici en un geste
-            val p = profilConnu
-            if (onglet == 0 && p != null && info?.inscription != false) {
-                Spacer(Modifier.height(12.dp))
-                Bouton("Pas de compte ici ? Créer avec mes informations", { onglet = 1; attente = null },
-                    Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.PERSONNE)
-                Text("${p.prenom} ${p.nom} · ${p.mail}. Si votre responsable a transféré votre compte, connectez-vous " +
-                    "simplement avec le même mot de passe.", style = MaterialTheme.typography.bodySmall, color = c.texte3,
-                    modifier = Modifier.padding(top = 6.dp))
-            }
-            Spacer(Modifier.height(24.dp))
-            val e = etat
-            if (e != null && (e.ajoutDepuis != null || e.autres.any { it.jeton != null })) {
-                Bouton("Retour à mes autres serveurs", {
-                    if (e.ajoutDepuis != null) vm.annulerAjout()
-                    else e.autres.firstOrNull { it.jeton != null }?.let { vm.basculerVers(it.serveur.cle) }
-                }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.RETOUR)
-                Spacer(Modifier.height(8.dp))
-            }
-            Bouton(if (e?.ajoutDepuis != null) "Choisir un autre serveur" else "Changer de serveur", { vm.oublierServeur() },
-                Modifier.fillMaxWidth(), StyleBouton.FANTOME, Ico.SERVEUR)
+            contenu()
         }
     }
 }
 
 @Composable
-private fun FormulaireConnexion(vm: AppViewModel, occupe: Boolean, mailConnu: String) {
+private fun JaugeMotDePasse(mdp: String) {
     val c = Flux.c
-    val info by vm.info.collectAsState()
-    val enCours by vm.connexionEnCours.collectAsState()
-    var mail by rememberSaveable(mailConnu) { mutableStateOf(mailConnu) }
+    val (force, conseil) = forceMotDePasse(mdp)
+    LinearProgressIndicator(
+        progress = { force },
+        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+        color = when { force < 0.4f -> c.danger; force < 0.75f -> c.attention; else -> c.succes },
+        trackColor = c.surface2, strokeCap = StrokeCap.Round,
+    )
+    Text(conseil, style = MaterialTheme.typography.bodySmall, color = c.texte2)
+}
+
+// =====================================================================================================
+// Compte Flux : connexion, création, confirmation par mail, double authentification, mot de passe oublié
+// =====================================================================================================
+@Composable
+fun EcranBienvenue(vm: AppViewModel) {
+    val c = Flux.c
+    val ec by vm.compte.collectAsState()
+    val occupe by vm.occupe.collectAsState()
+    Fond {
+        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LogoVagues(taille = 52.dp)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("FluxLite", style = MaterialTheme.typography.headlineSmall, color = c.texte)
+                Text("Vos enregistreurs Flux, partout", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+            }
+        }
+        Spacer(Modifier.height(26.dp))
+        if (ec.etape == "connexion" || ec.etape == "inscription") {
+            Pilules(listOf("connexion" to "Se connecter", "inscription" to "Créer un compte"), ec.etape, { vm.etapeCompte(it) })
+            Spacer(Modifier.height(20.dp))
+        }
+        ec.erreur?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = c.danger, modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp)).background(c.danger.copy(alpha = 0.1f)).padding(12.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+        AnimatedContent(ec.etape, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "compte") { etape ->
+            when (etape) {
+                "inscription" -> FormulaireInscription(vm, occupe)
+                "verification" -> FormulaireCode(vm, occupe, ec.email)
+                "deux_facteurs" -> FormulaireDeuxFacteurs(vm, occupe, ec.email, ec.motDePasse)
+                "oubli", "oubli_code" -> FormulaireOubli(vm, occupe, ec.email, etape == "oubli_code")
+                else -> FormulaireConnexion(vm, occupe, ec.email)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text("Un seul compte pour tous vos enregistreurs Flux. Pour voir les caméras d'un enregistreur, son propriétaire " +
+            "saisit le code affiché sur le PC Flux, ou vous invite avec votre adresse.",
+            style = MaterialTheme.typography.bodySmall, color = c.texte3)
+    }
+}
+
+@Composable
+private fun FormulaireConnexion(vm: AppViewModel, occupe: Boolean, mail0: String) {
+    var mail by rememberSaveable(mail0) { mutableStateOf(mail0) }
     var mdp by rememberSaveable { mutableStateOf("") }
-    var rester by rememberSaveable { mutableStateOf(true) }
-    var oubli by rememberSaveable { mutableStateOf(false) }
-
-    val cc = enCours
-    if (cc != null) {
-        when (cc.etape) {
-            "nouveau_mot_de_passe" -> EtapeNouveauMotDePasse(vm, cc, occupe)
-            "deux_facteurs" -> EtapeDeuxFacteurs(vm, cc, occupe)
-        }
-        return
-    }
-    if (oubli) {
-        FormulaireOubli(vm, occupe, mail) { m -> oubli = false; mail = m; mdp = "" }
-        return
-    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Champ(mail, { mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email,
-            remplissage = androidx.compose.ui.autofill.ContentType.Username)
-        Champ(mdp, { mdp = it }, "Mot de passe", motDePasse = true,
-            remplissage = androidx.compose.ui.autofill.ContentType.Password)
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { rester = !rester }
-            .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(rester, { rester = it }, colors = CheckboxDefaults.colors(checkedColor = c.accent, uncheckedColor = c.texte2))
-            Column(Modifier.weight(1f)) {
-                Text("Se souvenir de moi", style = MaterialTheme.typography.bodyMedium, color = c.texte)
-                Text(if (rester) "Reste connecté sur ce téléphone" else "Session de 12 h seulement (téléphone partagé)",
-                    style = MaterialTheme.typography.bodySmall, color = c.texte3)
-            }
-        }
-        Bouton("Se connecter", { vm.connexion(mail, mdp, rester) }, Modifier.fillMaxWidth(),
+        Champ(mail, { mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email, remplissage = TypeRemplissage.Username)
+        Champ(mdp, { mdp = it }, "Mot de passe", motDePasse = true, remplissage = TypeRemplissage.Password)
+        Spacer(Modifier.height(4.dp))
+        Bouton("Se connecter", { vm.connexionCompte(mail, mdp) }, Modifier.fillMaxWidth(),
             actif = RE_MAIL.matches(mail) && mdp.isNotEmpty(), chargement = occupe)
-        if (info?.motDePasseOublie == true) {
-            Bouton("Mot de passe oublié ?", { oubli = true }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
-        } else {
-            Text("Mot de passe oublié ? Demandez à votre responsable un mot de passe provisoire (Flux, ou un " +
-                "administrateur depuis FluxLite).", style = MaterialTheme.typography.bodySmall, color = c.texte3,
-                modifier = Modifier.padding(top = 6.dp))
-        }
+        Bouton("Mot de passe oublié ?", { vm.etapeCompte("oubli", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
     }
 }
 
-private fun dateHeure(t: Double?): String = if (t == null || t <= 0) "—" else
-    java.text.SimpleDateFormat("d MMM yyyy à HH:mm", java.util.Locale.FRANCE).format(java.util.Date((t * 1000).toLong()))
-
-/** Première connexion avec un mot de passe provisoire : la personne choisit le sien. */
 @Composable
-private fun EtapeNouveauMotDePasse(vm: AppViewModel, cc: com.daoakashi.fluxlite.ui.ConnexionEnCours, occupe: Boolean) {
+private fun FormulaireInscription(vm: AppViewModel, occupe: Boolean) {
     val c = Flux.c
+    var prenom by rememberSaveable { mutableStateOf("") }
+    var nom by rememberSaveable { mutableStateOf("") }
+    var mail by rememberSaveable { mutableStateOf("") }
     var mdp by rememberSaveable { mutableStateOf("") }
     var mdp2 by rememberSaveable { mutableStateOf("") }
-    val (force, conseil) = forceMotDePasse(mdp)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Choisissez votre mot de passe", style = MaterialTheme.typography.titleMedium, color = c.texte)
-        Text("Vous vous êtes connecté avec un mot de passe provisoire" +
-            (cc.reponse.expireLe?.let { " (valable jusqu'au ${dateHeure(it)})" } ?: "") +
-            ". Il ne sert qu'une fois : choisissez maintenant le vôtre.", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
-        cc.erreur?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.danger) }
-        Champ(mdp, { mdp = it }, "Nouveau mot de passe", motDePasse = true,
-            remplissage = androidx.compose.ui.autofill.ContentType.NewPassword)
-        LinearProgressIndicator(
-            progress = { force },
-            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-            color = when { force < 0.4f -> c.danger; force < 0.75f -> c.attention; else -> c.succes },
-            trackColor = c.surface2, strokeCap = StrokeCap.Round,
-        )
-        Text(conseil, style = MaterialTheme.typography.bodySmall, color = c.texte2)
-        Champ(mdp2, { mdp2 = it }, "Confirmer", motDePasse = true, erreur = mdp2.isNotEmpty() && mdp2 != mdp,
-            remplissage = androidx.compose.ui.autofill.ContentType.NewPassword)
-        Bouton("Continuer", { vm.choisirNouveauMotDePasse(mdp) }, Modifier.fillMaxWidth(),
-            actif = motDePasseAccepte(mdp) && mdp == mdp2, chargement = occupe)
-        Bouton("Annuler", { vm.annulerConnexion() }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Champ(prenom, { prenom = it }, "Prénom", Modifier.weight(1f), remplissage = TypeRemplissage.PersonFirstName)
+            Champ(nom, { nom = it }, "Nom", Modifier.weight(1f), remplissage = TypeRemplissage.PersonLastName)
+        }
+        Champ(mail, { mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email, remplissage = TypeRemplissage.EmailAddress)
+        Champ(mdp, { mdp = it }, "Mot de passe", motDePasse = true, remplissage = TypeRemplissage.NewPassword)
+        JaugeMotDePasse(mdp)
+        Champ(mdp2, { mdp2 = it }, "Confirmer le mot de passe", motDePasse = true, erreur = mdp2.isNotEmpty() && mdp2 != mdp,
+            remplissage = TypeRemplissage.NewPassword)
+        Text("En créant un compte, vous acceptez les conditions d'utilisation de Flux (DMS Security). Vos données de " +
+            "compte sont hébergées dans l'Union européenne ; les images des caméras ne passent jamais par nos serveurs.",
+            style = MaterialTheme.typography.bodySmall, color = c.texte3)
+        Bouton("Créer mon compte", { vm.creerCompte(mail, mdp, prenom, nom) }, Modifier.fillMaxWidth(),
+            actif = prenom.isNotBlank() && nom.isNotBlank() && RE_MAIL.matches(mail) && motDePasseAccepte(mdp) && mdp == mdp2,
+            chargement = occupe)
     }
 }
 
-/** Double authentification : clé du téléphone (empreinte), appli d'authentification, code par e-mail ou de secours. */
 @Composable
-private fun EtapeDeuxFacteurs(vm: AppViewModel, cc: com.daoakashi.fluxlite.ui.ConnexionEnCours, occupe: Boolean) {
+private fun FormulaireCode(vm: AppViewModel, occupe: Boolean, mail: String) {
     val c = Flux.c
-    val contexte = LocalContext.current
-    val portee = rememberCoroutineScope()
-    val etat by vm.etat.collectAsState()
-    val r = cc.reponse
-    // la clé de CE téléphone, si le serveur la connaît
-    val alias = remember(etat?.serveur?.cle, cc.mail) { CleTelephone.alias(etat?.serveur?.cle.orEmpty(), cc.mail) }
-    val maCle = remember(r.cles, alias) {
-        val e = if (CleTelephone.existe(alias)) CleTelephone.empreinte(alias) else null
-        r.cles.firstOrNull { e != null && it.empreinte == e }
-    }
-    val methodes = buildList {
-        if (maCle != null && r.defi != null) add("cle")
-        if ("totp" in r.methodes) add("totp")
-        if ("mail" in r.methodes) add("mail")
-        add("secours")
-    }
-    var methode by rememberSaveable(methodes.first()) { mutableStateOf(methodes.first()) }
     var code by rememberSaveable { mutableStateOf("") }
-    val noms = mapOf("cle" to "Empreinte", "totp" to "Appli", "mail" to "E-mail", "secours" to "Secours")
-
-    fun signer() {
-        val k = maCle ?: return
-        val defi = r.defi ?: return
-        portee.launch {
-            try {
-                val sig = CleTelephone.signer(contexte, alias, "fluxlite-connexion:$defi:${cc.mail.lowercase()}",
-                    "Connexion à ${etat?.serveur?.nom ?: "Flux"}", cc.mail)
-                vm.envoyerSignature(k.id, defi, sig)
-            } catch (_: CleTelephone.Annulee) {
-            } catch (e: Exception) {
-                vm.messages.tryEmit(e.message ?: "Empreinte impossible.")
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icone(Ico.MAIL, taille = 22.dp, couleur = c.accentVif)
+            Spacer(Modifier.width(8.dp))
+            Text("Confirmez votre adresse", style = MaterialTheme.typography.titleMedium, color = c.texte)
         }
+        Text("Un code à 6 chiffres vient d'être envoyé à $mail. Il est valable 15 minutes (pensez aux courriers indésirables).",
+            style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+        Champ(code, { code = it.filter { ch -> ch.isDigit() }.take(6) }, "Code reçu par mail", clavier = KeyboardType.NumberPassword,
+            remplissage = TypeRemplissage.SmsOtpCode)
+        Bouton("Confirmer", { vm.verifierCode(code) }, Modifier.fillMaxWidth(), actif = code.length == 6, chargement = occupe)
+        Bouton("Renvoyer un code", { vm.renvoyerCode() }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.MAIL)
+        Bouton("Retour", { vm.etapeCompte("connexion", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME, Ico.RETOUR)
     }
+}
 
+@Composable
+private fun FormulaireDeuxFacteurs(vm: AppViewModel, occupe: Boolean, mail: String, mdp: String) {
+    val c = Flux.c
+    var code by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icone(Ico.BOUCLIER, taille = 22.dp, couleur = c.accentVif)
             Spacer(Modifier.width(8.dp))
             Text("Double authentification", style = MaterialTheme.typography.titleMedium, color = c.texte)
         }
-        Text("Confirmez qu'il s'agit bien de vous.", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
-        if (methodes.size > 1) Pilules(methodes.map { it to (noms[it] ?: it) }, methode, { methode = it; code = "" })
-        cc.erreur?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.danger) }
-        when (methode) {
-            "cle" -> {
-                Text("Touchez le capteur d'empreinte : la clé de ce téléphone (${maCle?.nom}) confirme la connexion.",
-                    style = MaterialTheme.typography.bodySmall, color = c.texte2)
-                Bouton("Utiliser mon empreinte", { signer() }, Modifier.fillMaxWidth(), icone = Ico.CLE, chargement = occupe)
-                LaunchedEffect(Unit) { signer() }
-            }
-            else -> {
-                Text(when (methode) {
-                    "totp" -> "Le code à 6 chiffres affiché par votre appli d'authentification (Google Authenticator…)."
-                    "mail" -> "Un code à 6 chiffres envoyé à ${r.mailMasque ?: "votre adresse"}, valable 10 minutes."
-                    else -> "Un de vos codes de secours (XXXX-XXXX). Chacun ne sert qu'une fois."
-                }, style = MaterialTheme.typography.bodySmall, color = c.texte2)
-                if (methode == "mail") Bouton("M'envoyer un code", { vm.demanderCodeMail() }, Modifier.fillMaxWidth(),
-                    StyleBouton.DISCRET, Ico.MAIL)
-                Champ(code, { code = it.take(12) }, if (methode == "secours") "Code de secours" else "Code",
-                    clavier = if (methode == "secours") KeyboardType.Ascii else KeyboardType.NumberPassword,
-                    remplissage = androidx.compose.ui.autofill.ContentType.SmsOtpCode)
-                Bouton("Vérifier", { vm.envoyerCode(methode, code) }, Modifier.fillMaxWidth(),
-                    actif = code.count { it.isLetterOrDigit() } >= 6, chargement = occupe)
-            }
-        }
-        if ("cle" in r.methodes && maCle == null) Text("La clé d'un autre téléphone protège aussi ce compte : utilisez-la " +
-            "sur ce téléphone-là, ou un autre moyen ici.", style = MaterialTheme.typography.bodySmall, color = c.texte3)
-        Bouton("Annuler", { vm.annulerConnexion() }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
+        Text("Saisissez le code à 6 chiffres de votre appli d'authentification (Google Authenticator…), ou un de vos " +
+            "codes de secours (XXXX-XXXX).", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+        Champ(code, { code = it.take(12) }, "Code", clavier = KeyboardType.Ascii, remplissage = TypeRemplissage.SmsOtpCode)
+        Bouton("Vérifier", { vm.connexionCompte(mail, mdp, code) }, Modifier.fillMaxWidth(),
+            actif = code.count { it.isLetterOrDigit() } >= 6, chargement = occupe)
+        Bouton("Annuler", { vm.etapeCompte("connexion", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
     }
 }
 
-/** Mot de passe oublié : code à 6 chiffres reçu par e-mail, puis nouveau mot de passe. */
 @Composable
-private fun FormulaireOubli(vm: AppViewModel, occupe: Boolean, mail0: String, retour: (String) -> Unit) {
+private fun FormulaireOubli(vm: AppViewModel, occupe: Boolean, mail0: String, envoye: Boolean) {
     val c = Flux.c
-    var mail by rememberSaveable { mutableStateOf(mail0) }
-    var envoye by rememberSaveable { mutableStateOf(false) }
+    var mail by rememberSaveable(mail0) { mutableStateOf(mail0) }
     var code by rememberSaveable { mutableStateOf("") }
     var mdp by rememberSaveable { mutableStateOf("") }
     var mdp2 by rememberSaveable { mutableStateOf("") }
@@ -311,74 +233,89 @@ private fun FormulaireOubli(vm: AppViewModel, occupe: Boolean, mail0: String, re
         Text("Mot de passe oublié", style = MaterialTheme.typography.titleMedium, color = c.texte)
         Text(if (!envoye) "Indiquez l'adresse de votre compte : si elle existe, un code à 6 chiffres y est envoyé (valable 15 minutes)."
             else "Saisissez le code reçu et votre nouveau mot de passe. Vos appareils seront déconnectés ; la double " +
-                "authentification reste active.", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
-        Champ(mail, { if (!envoye) mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email,
-            remplissage = androidx.compose.ui.autofill.ContentType.Username)
+                "authentification reste demandée.", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+        Champ(mail, { if (!envoye) mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email, remplissage = TypeRemplissage.Username)
         if (!envoye) {
-            Bouton("Recevoir un code", { vm.motDePasseOublie(mail) { envoye = true } }, Modifier.fillMaxWidth(),
-                actif = RE_MAIL.matches(mail), chargement = occupe, icone = Ico.MAIL)
+            Bouton("Recevoir un code", { vm.motDePasseOublie(mail) }, Modifier.fillMaxWidth(), actif = RE_MAIL.matches(mail),
+                chargement = occupe, icone = Ico.MAIL)
         } else {
-            Champ(code, { code = it.filter { ch -> ch.isDigit() }.take(6) }, "Code reçu par e-mail", clavier = KeyboardType.NumberPassword,
-                remplissage = androidx.compose.ui.autofill.ContentType.SmsOtpCode)
-            Champ(mdp, { mdp = it }, "Nouveau mot de passe", motDePasse = true, aide = forceMotDePasse(mdp).second,
-                remplissage = androidx.compose.ui.autofill.ContentType.NewPassword)
+            Champ(code, { code = it.filter { ch -> ch.isDigit() }.take(6) }, "Code reçu par mail", clavier = KeyboardType.NumberPassword,
+                remplissage = TypeRemplissage.SmsOtpCode)
+            Champ(mdp, { mdp = it }, "Nouveau mot de passe", motDePasse = true, remplissage = TypeRemplissage.NewPassword)
+            JaugeMotDePasse(mdp)
             Champ(mdp2, { mdp2 = it }, "Confirmer", motDePasse = true, erreur = mdp2.isNotEmpty() && mdp2 != mdp)
-            Bouton("Changer le mot de passe", { vm.validerOubli(mail, code, mdp) { retour(mail) } }, Modifier.fillMaxWidth(),
+            Bouton("Changer le mot de passe", { vm.validerOubli(code, mdp) }, Modifier.fillMaxWidth(),
                 actif = code.length == 6 && motDePasseAccepte(mdp) && mdp == mdp2, chargement = occupe)
-            Bouton("Renvoyer un code", { vm.motDePasseOublie(mail) {} }, Modifier.fillMaxWidth(), StyleBouton.DISCRET)
+            Bouton("Renvoyer un code", { vm.motDePasseOublie(mail) }, Modifier.fillMaxWidth(), StyleBouton.DISCRET)
         }
-        Bouton("Retour à la connexion", { retour(mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME, Ico.RETOUR)
+        Bouton("Retour à la connexion", { vm.etapeCompte("connexion", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME, Ico.RETOUR)
     }
 }
 
+// =====================================================================================================
+// Entrée sur l'enregistreur courant (laissez-passer + clé de l'appareil) et prise de possession
+// =====================================================================================================
 @Composable
-private fun FormulaireInscription(vm: AppViewModel, occupe: Boolean, ouvertes: Boolean,
-                                  connu: com.daoakashi.fluxlite.net.Profil?, surCree: (String, Boolean) -> Unit) {
+fun EcranConnexion(vm: AppViewModel) {
     val c = Flux.c
-    if (!ouvertes) {
-        MessageVide(Ico.CADENAS, "Inscriptions fermées", "Ce serveur n'accepte pas les inscriptions depuis le téléphone. " +
-            "Demandez à votre responsable de créer votre compte dans Flux.")
-        return
-    }
-    var prenom by rememberSaveable(connu?.id) { mutableStateOf(connu?.prenom.orEmpty()) }
-    var nom by rememberSaveable(connu?.id) { mutableStateOf(connu?.nom.orEmpty()) }
-    var mail by rememberSaveable(connu?.id) { mutableStateOf(connu?.mail.orEmpty()) }
-    var societe by rememberSaveable(connu?.id) { mutableStateOf(connu?.let { it.societe.ifBlank { it.entreprise.orEmpty() } }.orEmpty()) }
-    var mdp by rememberSaveable { mutableStateOf("") }
-    var mdp2 by rememberSaveable { mutableStateOf("") }
-    val (force, conseil) = forceMotDePasse(mdp)
-    val valide = prenom.isNotBlank() && nom.isNotBlank() && RE_MAIL.matches(mail) && motDePasseAccepte(mdp) && mdp == mdp2
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Champ(prenom, { prenom = it }, "Prénom", Modifier.weight(1f))
-            Champ(nom, { nom = it }, "Nom", Modifier.weight(1f))
+    val etat by vm.etat.collectAsState()
+    val entree by vm.entree.collectAsState()
+    val occupe by vm.occupe.collectAsState()
+    var code by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(etat?.serveur?.cle) { vm.entrer() }
+    Fond {
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LogoVagues(taille = 46.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(etat?.serveur?.nom ?: "Flux", style = MaterialTheme.typography.titleLarge, color = c.texte)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icone(Ico.CADENAS, taille = 14.dp, couleur = c.succes)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Clé de l'enregistreur vérifiée", style = MaterialTheme.typography.bodySmall, color = c.succes)
+                }
+            }
         }
-        Champ(mail, { mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email,
-            erreur = mail.isNotEmpty() && !RE_MAIL.matches(mail))
-        Champ(societe, { societe = it }, "Société (votre employeur ou client)",
-            aide = "Aide votre responsable à vous rattacher aux bonnes caméras.")
-        Champ(mdp, { mdp = it }, "Mot de passe", motDePasse = true)
-        LinearProgressIndicator(
-            progress = { force },
-            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-            color = when { force < 0.4f -> c.danger; force < 0.75f -> c.attention; else -> c.succes },
-            trackColor = c.surface2,
-            strokeCap = StrokeCap.Round,
-        )
-        Text(conseil, style = MaterialTheme.typography.bodySmall, color = c.texte2)
-        Champ(mdp2, { mdp2 = it }, "Confirmer le mot de passe", motDePasse = true,
-            erreur = mdp2.isNotEmpty() && mdp2 != mdp, aide = if (mdp2.isNotEmpty() && mdp2 != mdp) "Les deux mots de passe diffèrent." else null)
-        Spacer(Modifier.height(6.dp))
-        Bouton("Créer mon compte", { vm.inscription(mail, mdp, nom, prenom, societe, surCree) }, Modifier.fillMaxWidth(),
-            actif = valide, chargement = occupe, icone = Ico.PERSONNE)
-        Text("En créant un compte, vous confirmez avoir accepté les conditions d'utilisation de FluxLite.",
-            style = MaterialTheme.typography.bodySmall, color = c.texte3)
-    }
-}
-
-@Composable
-private fun CompteEnAttente(message: String, retour: () -> Unit) {
-    MessageVide(Ico.HORLOGE, "Compte créé", message) {
-        Bouton("J'ai été validé : me connecter", retour, style = StyleBouton.DISCRET)
+        Spacer(Modifier.height(30.dp))
+        val err = entree.erreur
+        when {
+            entree.enCours || (err == null) -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(22.dp), color = c.accent, strokeWidth = 2.5.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Connexion sécurisée à l'enregistreur…", style = MaterialTheme.typography.bodyLarge, color = c.texte)
+            }
+            entree.statut == "non_membre" || entree.statut == "acces" || entree.statut == "code" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Vous n'avez pas encore accès à cet enregistreur", style = MaterialTheme.typography.titleMedium, color = c.texte)
+                if (entree.statut == "code") Text(err, style = MaterialTheme.typography.bodyMedium, color = c.danger)
+                Text("Vous en êtes le propriétaire ? Saisissez le code de prise de possession affiché sur le PC Flux " +
+                    "(page FluxLite). Sinon, demandez au propriétaire de vous inviter avec votre adresse mail.",
+                    style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+                Champ(code, { code = it.uppercase().take(16) }, "Code (ex. K7QH-M3PX-W9TD)", clavier = KeyboardType.Ascii)
+                Bouton("Je suis le propriétaire : valider le code", { vm.prendrePossession(code) }, Modifier.fillMaxWidth(),
+                    actif = code.count { it.isLetterOrDigit() } >= 12, chargement = occupe, icone = Ico.CLE)
+                Bouton("J'ai été invité : actualiser", { vm.chargerMoi(); vm.entrer() }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.RECHARGER)
+            }
+            else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(when (entree.statut) {
+                    "attente" -> "Enregistreur en attente d'activation"
+                    "deja_detenu" -> "Cet enregistreur a déjà un propriétaire"
+                    "revoque" -> "Accès retiré"
+                    else -> "Connexion impossible"
+                }, style = MaterialTheme.typography.titleMedium, color = c.texte)
+                Text(err, style = MaterialTheme.typography.bodyMedium, color = c.texte2)
+                Bouton("Réessayer", { vm.entrer() }, Modifier.fillMaxWidth(), icone = Ico.RECHARGER, chargement = entree.enCours)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        val e = etat
+        if (e != null && (e.ajoutDepuis != null || e.autres.any { it.jeton != null })) {
+            Bouton("Retour à mes autres enregistreurs", {
+                if (e.ajoutDepuis != null) vm.annulerAjout()
+                else e.autres.firstOrNull { it.jeton != null }?.let { vm.basculerVers(it.serveur.cle) }
+            }, Modifier.fillMaxWidth(), StyleBouton.DISCRET, Ico.RETOUR)
+            Spacer(Modifier.height(8.dp))
+        }
+        Bouton("Choisir un autre enregistreur", { vm.oublierServeur() }, Modifier.fillMaxWidth(), StyleBouton.FANTOME, Ico.SERVEUR)
     }
 }

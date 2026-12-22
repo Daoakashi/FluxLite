@@ -3,6 +3,7 @@ package com.daoakashi.fluxlite.net
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 
 val JsonFlux = Json {
     ignoreUnknownKeys = true
@@ -104,6 +105,8 @@ data class Profil(
     @SerialName("deux_facteurs") val deuxFacteurs: List<String> = emptyList(),
     @SerialName("deux_facteurs_requis") val deuxFacteursRequis: Boolean = false,
     @SerialName("demandes_en_attente") val demandesEnAttente: Int = 0,
+    // --- Flux 0.16 : droits donnés par le détenteur de l'enregistreur ---
+    val droits: Droits = Droits(),
 ) {
     val initiales get() = "${prenom.firstOrNull() ?: ' '}${nom.firstOrNull() ?: ' '}".trim().uppercase()
 }
@@ -285,4 +288,157 @@ data class Reponse(
     val message: String? = null,
     val statut: String? = null,
     val erreur: String? = null,
+)
+
+// =====================================================================================================
+// Serveur Flux (Flux 0.16 / FluxLite 2) : comptes, enregistreurs, droits
+// =====================================================================================================
+
+/** Droits sur un enregistreur. cameras : null = toutes (« * »), sinon la liste des noms. */
+@Serializable
+data class Droits(
+    val direct: Boolean = false,
+    val journal: Boolean = false,
+    val alertes: Boolean = false,
+    val pilotage: Boolean = false,
+    val commandes: Boolean = false,
+    val armement: Boolean = false,
+    val reglages: Boolean = false,
+    @Serializable(with = CamerasSerialiseur::class) val cameras: List<String>? = emptyList(),
+) {
+    val toutesCameras get() = cameras == null
+}
+
+/** « * » <-> null ; liste de noms <-> liste. */
+object CamerasSerialiseur : kotlinx.serialization.KSerializer<List<String>?> {
+    override val descriptor = kotlinx.serialization.json.JsonElement.serializer().descriptor
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): List<String>? {
+        val e = (decoder as kotlinx.serialization.json.JsonDecoder).decodeJsonElement()
+        return when (e) {
+            is kotlinx.serialization.json.JsonArray -> e.mapNotNull { (it as? JsonPrimitive)?.content }
+            is JsonPrimitive -> if (e.content == "*") null else emptyList()
+            else -> emptyList()
+        }
+    }
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: List<String>?) {
+        val j = encoder as kotlinx.serialization.json.JsonEncoder
+        j.encodeJsonElement(if (value == null) JsonPrimitive("*") else kotlinx.serialization.json.JsonArray(value.map { JsonPrimitive(it) }))
+    }
+}
+
+@Serializable
+data class CompteFlux(
+    val id: Int,
+    val email: String,
+    val prenom: String = "",
+    val nom: String = "",
+    val statut: String = "actif",
+    @SerialName("deux_facteurs") val deuxFacteurs: Boolean = false,
+    @SerialName("cree_le") val creeLe: Double = 0.0,
+) {
+    val nomComplet get() = "$prenom $nom".trim().ifBlank { email }
+}
+
+@Serializable
+data class MachineFlux(
+    val id: Int,
+    val cle: String,
+    val nom: String = "",
+    val statut: String = "attente",
+    val version: String? = null,
+    val adresses: List<String> = emptyList(),
+    val port: Int? = null,
+    @SerialName("en_ligne") val enLigne: Boolean = false,
+    val cameras: List<String> = emptyList(),
+    val role: String = "membre",
+    val droits: Droits = Droits(),
+    @SerialName("membre_id") val membreId: Int = 0,
+) {
+    val gere get() = role == "detenteur" || role == "admin"
+}
+
+@Serializable
+data class InvitationFlux(
+    val id: Int,
+    val role: String = "membre",
+    val droits: Droits = Droits(),
+    val machine: String = "",
+    @SerialName("machine_id") val machineId: Int = 0,
+    @SerialName("invite_par") val invitePar: String? = null,
+    @SerialName("expire_le") val expireLe: Double = 0.0,
+)
+
+@Serializable
+data class MoiFlux(
+    val compte: CompteFlux,
+    val machines: List<MachineFlux> = emptyList(),
+    val invitations: List<InvitationFlux> = emptyList(),
+    @SerialName("droits_possibles") val droitsPossibles: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class SessionFlux(
+    val jeton: String? = null,
+    val compte: CompteFlux? = null,
+    val etape: String? = null,
+    val ok: Boolean = false,
+    val message: String? = null,
+)
+
+@Serializable
+data class LaissezPasser(@SerialName("laissez_passer") val laissezPasser: String, @SerialName("expire_le") val expireLe: Double)
+
+@Serializable
+data class PriseFlux(val ok: Boolean = false, val machine: MachineFlux? = null, val message: String? = null,
+                     @SerialName("deux_facteurs") val deuxFacteurs: Boolean = false)
+
+@Serializable
+data class MembreFlux(
+    val id: Int,
+    @SerialName("compte_id") val compteId: Int,
+    val role: String,
+    val droits: Droits = Droits(),
+    val email: String = "",
+    val prenom: String = "",
+    val nom: String = "",
+    @SerialName("deux_facteurs") val deuxFacteurs: Boolean = false,
+) {
+    val nomComplet get() = "$prenom $nom".trim().ifBlank { email }
+}
+
+@Serializable
+data class InvitationEnvoyee(val id: Int, val email: String, val role: String, val droits: Droits = Droits(),
+                             @SerialName("expire_le") val expireLe: Double = 0.0)
+
+@Serializable
+data class MoiMachine(val role: String = "membre", val id: Int = 0)
+
+@Serializable
+data class MembresFlux(
+    val membres: List<MembreFlux> = emptyList(),
+    val invitations: List<InvitationEnvoyee> = emptyList(),
+    val cameras: List<String> = emptyList(),
+    val moi: MoiMachine = MoiMachine(),
+)
+
+@Serializable
+data class TotpFlux(val secret: String, @SerialName("secret_groupe") val secretGroupe: String = "", val lien: String = "")
+
+@Serializable
+data class ReponseFlux(val ok: Boolean = false, val message: String? = null,
+                       @SerialName("codes_secours") val codesSecours: List<String>? = null,
+                       @SerialName("mail_envoye") val mailEnvoye: Boolean? = null, val envoi: Boolean? = null)
+
+@Serializable
+data class Defi(val defi: String, val cle: String = "", val nom: String = "", val statut: String = "")
+
+val LIBELLES_ROLES = mapOf("detenteur" to "Détenteur", "admin" to "Administrateur", "membre" to "Membre")
+val LIBELLES_DROITS = linkedMapOf(
+    "direct" to "Voir les caméras en direct",
+    "journal" to "Voir le journal et ses photos",
+    "alertes" to "Recevoir les alertes",
+    "pilotage" to "Régler la détection et les notifications",
+    "commandes" to "Allumer ou éteindre les caméras, lancer une vidéo",
+    "armement" to "Armer et désarmer l'alarme",
+    "reglages" to "Voir les réglages et l'état du PC",
 )

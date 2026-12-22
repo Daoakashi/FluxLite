@@ -89,6 +89,11 @@ data class Etat(
     val courantAffiche: Boolean = true,
     /** Clé du serveur courant mis de côté pendant l'ajout d'un nouveau serveur (pour pouvoir annuler). */
     val ajoutDepuis: String? = null,
+    /** FluxLite 2 : session du compte sur le serveur Flux (comptes, enregistreurs, laissez-passer). */
+    val compteJeton: String? = null,
+    val compteMail: String = "",
+    /** Adresse du serveur Flux (vide = celle livrée avec l'appli). */
+    val central: String = "",
 ) {
     /** Serveurs dont les caméras et les alertes s'affichent, avec leur session. */
     val serveursAffiches: Int get() = (if (serveur != null && jeton != null && courantAffiche) 1 else 0) +
@@ -119,6 +124,10 @@ class Reglages(private val context: Context) {
         val AUTRES = stringPreferencesKey("serveurs_autres")
         val AFFICHE = booleanPreferencesKey("serveur_affiche")
         val AJOUT = stringPreferencesKey("ajout_depuis")
+        val COMPTE_JETON = stringPreferencesKey("compte_jeton_chiffre")
+        val COMPTE_MAIL = stringPreferencesKey("compte_mail")
+        val CENTRAL = stringPreferencesKey("serveur_central")
+        val PASSES = stringPreferencesKey("laissez_passer")
     }
 
     val etat: Flow<Etat> = context.magasin.data.map { lire(it) }.flowOn(Dispatchers.Default)  // déchiffrement hors du fil principal
@@ -152,6 +161,9 @@ class Reglages(private val context: Context) {
             autres = lireAutres(p),
             courantAffiche = p[K.AFFICHE] ?: true,
             ajoutDepuis = p[K.AJOUT],
+            compteJeton = p[K.COMPTE_JETON]?.let { Coffre.dechiffrer(it) },
+            compteMail = p[K.COMPTE_MAIL].orEmpty(),
+            central = p[K.CENTRAL].orEmpty(),
         )
     }
 
@@ -288,6 +300,36 @@ class Reglages(private val context: Context) {
     suspend fun masquer(cameraId: String, masquee: Boolean) = context.magasin.edit {
         val s = it[K.MASQUEES] ?: emptySet()
         it[K.MASQUEES] = if (masquee) s + cameraId else s - cameraId
+    }
+
+    // --- compte sur le serveur Flux (FluxLite 2) -----------------------------------------------------
+    suspend fun enregistrerCompte(jeton: String, mail: String) = context.magasin.edit {
+        it[K.COMPTE_JETON] = Coffre.chiffrer(jeton); it[K.COMPTE_MAIL] = mail
+    }
+
+    /** Déconnexion du compte : toutes les sessions locales et les laissez-passer sont oubliés. */
+    suspend fun oublierCompte() = context.magasin.edit { m ->
+        m.remove(K.COMPTE_JETON); m.remove(K.PASSES); m.remove(K.JETON); m.remove(K.DERNIER)
+        ecrireAutres(m, lireAutres(m).map { it.copy(jeton = null) })
+    }
+
+    suspend fun central(adresse: String) = context.magasin.edit { if (adresse.isBlank()) it.remove(K.CENTRAL) else it[K.CENTRAL] = adresse }
+
+    @kotlinx.serialization.Serializable
+    private data class Passe(val lp: String, val exp: Double)
+
+    /** Dernier laissez-passer reçu pour un enregistreur (pour entrer sur le réseau local sans Internet, 24 h). */
+    suspend fun passe(cle: String): Pair<String, Double>? {
+        val m = runCatching { JsonFlux.decodeFromString<Map<String, Passe>>(context.magasin.data.first()[K.PASSES] ?: "{}") }
+            .getOrDefault(emptyMap())
+        return m[cle]?.let { runCatching { Coffre.dechiffrer(it.lp) }.getOrNull()?.let { lp -> lp to it.exp } }
+    }
+
+    suspend fun enregistrerPasse(cle: String, lp: String?, exp: Double = 0.0) = context.magasin.edit { p ->
+        val m = runCatching { JsonFlux.decodeFromString<Map<String, Passe>>(p[K.PASSES] ?: "{}") }.getOrDefault(emptyMap())
+            .filterValues { it.exp * 1000 > System.currentTimeMillis() }.toMutableMap()
+        if (lp == null) m.remove(cle) else m[cle] = Passe(Coffre.chiffrer(lp), exp)
+        p[K.PASSES] = JsonFlux.encodeToString(m)
     }
 
     suspend fun derniereVerifMaj(): Long = context.magasin.data.first()[K.MAJ] ?: 0L
