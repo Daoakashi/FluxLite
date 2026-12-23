@@ -199,6 +199,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Erreur à afficher DANS la fenêtre ouverte (le message du bas d'écran serait caché derrière elle). */
+    val erreurDialogue = MutableStateFlow<String?>(null)
+
+    private fun lancerDialogue(bloc: suspend () -> Unit) = viewModelScope.launch {
+        _occupe.value = true
+        erreurDialogue.value = null
+        try {
+            bloc()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            erreurDialogue.value = messageErreur(e)
+        } finally {
+            _occupe.value = false
+        }
+    }
+
     private suspend fun gererErreur(e: Exception) {
         if (e is ErreurApi && e.code == 401 && etape.value == Etape.PRINCIPAL) {
             reglages.enregistrerJeton(null)
@@ -345,26 +362,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _journal.value = EtatJournal()
     }
 
-    fun changerMotDePasseCompte(ancien: String, nouveau: String, fini: () -> Unit) = lancer {
+    fun changerMotDePasseCompte(ancien: String, nouveau: String, fini: () -> Unit) = lancerDialogue {
         val r = app.central().changerMotDePasse(ancien, nouveau)
         messages.tryEmit(r.message ?: "Mot de passe changé.")
         fini()
     }
 
-    fun preparerTotp(pret: (TotpFlux) -> Unit) = lancer { pret(app.central().preparerTotp()) }
+    /** Clé de l'appli d'authentification en cours d'ajout : gardée ici pour survivre au passage dans l'autre appli. */
+    val totpEnCours = MutableStateFlow<TotpFlux?>(null)
+
+    fun preparerTotp() = lancer { totpEnCours.value = app.central().preparerTotp() }
 
     /** Codes de secours à montrer une seule fois. */
     val codesSecours = MutableStateFlow<List<String>?>(null)
 
-    fun activerTotp(code: String, motDePasse: String, fini: () -> Unit) = lancer {
+    fun activerTotp(code: String, motDePasse: String, fini: () -> Unit) = lancerDialogue {
         val r = app.central().activerTotp(code.trim(), motDePasse)
+        totpEnCours.value = null
         codesSecours.value = r.codesSecours
         messages.tryEmit(r.message ?: "Double authentification activée.")
         fini()
         chargerMoi()
     }
 
-    fun desactiverTotp(code: String, motDePasse: String, fini: () -> Unit) = lancer {
+    fun desactiverTotp(code: String, motDePasse: String, fini: () -> Unit) = lancerDialogue {
         val r = app.central().desactiverTotp(code.trim(), motDePasse)
         messages.tryEmit(r.message ?: "Double authentification retirée.")
         fini()

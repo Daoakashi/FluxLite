@@ -51,7 +51,9 @@ fun CarteSecuriteCompte(vm: AppViewModel) {
     val c = Flux.c
     val moi by vm.moi.collectAsState()
     val codes by vm.codesSecours.collectAsState()
-    var totp by remember { mutableStateOf<TotpFlux?>(null) }
+    val totp by vm.totpEnCours.collectAsState()
+    val erreur by vm.erreurDialogue.collectAsState()
+    val occupe by vm.occupe.collectAsState()
     var retirer by remember { mutableStateOf(false) }
     var mdp by remember { mutableStateOf(false) }
     val actif = moi?.compte?.deuxFacteurs == true
@@ -59,20 +61,20 @@ fun CarteSecuriteCompte(vm: AppViewModel) {
     Carte {
         LigneReglage(Ico.BOUCLIER, "Double authentification",
             if (actif) "Activée · appli d'authentification et codes de secours" else "Recommandée ; obligatoire pour gérer les accès") {
-            Interrupteur(actif) { v -> if (v) vm.preparerTotp { totp = it } else retirer = true }
+            Interrupteur(actif) { v -> if (v) vm.preparerTotp() else retirer = true }
         }
         LigneReglage(Ico.CADENAS, "Changer de mot de passe", "Vos autres appareils seront déconnectés", onClick = { mdp = true })
     }
-    totp?.let { p -> DialogueTotp(p, { totp = null }) { code, motDePasse -> vm.activerTotp(code, motDePasse) { totp = null } } }
+    totp?.let { p -> DialogueTotp(p, erreur, occupe, { vm.totpEnCours.value = null; vm.erreurDialogue.value = null }) { code, motDePasse -> vm.activerTotp(code, motDePasse) {} } }
     codes?.let { liste -> DialogueCodesSecours(liste) { vm.codesSecours.value = null } }
-    if (retirer) DialogueCodeEtMdp("Retirer la double authentification", "Code de l'appli ou code de secours", { retirer = false }) { code, m ->
+    if (retirer) DialogueCodeEtMdp("Retirer la double authentification", "Code de l'appli ou code de secours", erreur, occupe, { retirer = false; vm.erreurDialogue.value = null }) { code, m ->
         vm.desactiverTotp(code, m) { retirer = false }
     }
-    if (mdp) DialogueChangerMdp({ mdp = false }) { a, n -> vm.changerMotDePasseCompte(a, n) { mdp = false } }
+    if (mdp) DialogueChangerMdp(erreur, occupe, { mdp = false; vm.erreurDialogue.value = null }) { a, n -> vm.changerMotDePasseCompte(a, n) { mdp = false } }
 }
 
 @Composable
-private fun DialogueCodeEtMdp(titre: String, libelleCode: String, fermer: () -> Unit, valider: (String, String) -> Unit) {
+private fun DialogueCodeEtMdp(titre: String, libelleCode: String, erreur: String?, occupe: Boolean, fermer: () -> Unit, valider: (String, String) -> Unit) {
     val c = Flux.c
     var code by remember { mutableStateOf("") }
     var mdp by remember { mutableStateOf("") }
@@ -81,14 +83,15 @@ private fun DialogueCodeEtMdp(titre: String, libelleCode: String, fermer: () -> 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Champ(code, { code = it.take(12) }, libelleCode, clavier = KeyboardType.Ascii)
                 Champ(mdp, { mdp = it }, "Votre mot de passe", motDePasse = true)
+                MessageErreur(erreur)
             }
         },
-        confirmButton = { TextButton({ valider(code, mdp) }, enabled = code.length >= 6 && mdp.isNotEmpty()) { Text("Confirmer") } },
+        confirmButton = { TextButton({ valider(code, mdp) }, enabled = !occupe && code.length >= 6 && mdp.isNotEmpty()) { Text("Confirmer") } },
         dismissButton = { TextButton(fermer) { Text("Annuler", color = c.texte2) } })
 }
 
 @Composable
-private fun DialogueChangerMdp(fermer: () -> Unit, valider: (String, String) -> Unit) {
+private fun DialogueChangerMdp(erreur: String?, occupe: Boolean, fermer: () -> Unit, valider: (String, String) -> Unit) {
     val c = Flux.c
     var a by remember { mutableStateOf("") }
     var n by remember { mutableStateOf("") }
@@ -100,14 +103,15 @@ private fun DialogueChangerMdp(fermer: () -> Unit, valider: (String, String) -> 
                 Champ(n, { n = it }, "Nouveau mot de passe", motDePasse = true, aide = forceMotDePasse(n).second,
                     remplissage = androidx.compose.ui.autofill.ContentType.NewPassword)
                 Champ(n2, { n2 = it }, "Confirmer", motDePasse = true, erreur = n2.isNotEmpty() && n2 != n)
+                MessageErreur(erreur)
             }
         },
-        confirmButton = { TextButton({ valider(a, n) }, enabled = a.isNotEmpty() && motDePasseAccepte(n) && n == n2) { Text("Changer") } },
+        confirmButton = { TextButton({ valider(a, n) }, enabled = !occupe && a.isNotEmpty() && motDePasseAccepte(n) && n == n2) { Text("Changer") } },
         dismissButton = { TextButton(fermer) { Text("Annuler", color = c.texte2) } })
 }
 
 @Composable
-private fun DialogueTotp(p: TotpFlux, fermer: () -> Unit, valider: (String, String) -> Unit) {
+private fun DialogueTotp(p: TotpFlux, erreur: String?, occupe: Boolean, fermer: () -> Unit, valider: (String, String) -> Unit) {
     val c = Flux.c
     val contexte = LocalContext.current
     var code by remember { mutableStateOf("") }
@@ -139,9 +143,14 @@ private fun DialogueTotp(p: TotpFlux, fermer: () -> Unit, valider: (String, Stri
                 Champ(code, { code = it.filter { ch -> ch.isDigit() }.take(6) }, "Code à 6 chiffres", clavier = KeyboardType.NumberPassword)
                 Champ(mdp, { mdp = it }, "Votre mot de passe", motDePasse = true,
                     remplissage = androidx.compose.ui.autofill.ContentType.Password)
+                MessageErreur(erreur)
             }
         },
-        confirmButton = { TextButton({ valider(code, mdp) }, enabled = code.length == 6 && mdp.isNotEmpty()) { Text("Activer") } },
+        confirmButton = {
+            TextButton({ valider(code, mdp) }, enabled = !occupe && code.length == 6 && mdp.isNotEmpty()) {
+                Text(if (occupe) "Activation…" else "Activer")
+            }
+        },
         dismissButton = { TextButton(fermer) { Text("Annuler", color = c.texte2) } },
     )
 }
@@ -178,6 +187,11 @@ private fun DialogueCodesSecours(codes: List<String>, fermer: () -> Unit) {
             }
         },
     )
+}
+
+@Composable
+private fun MessageErreur(texte: String?) {
+    if (!texte.isNullOrBlank()) Text(texte, color = Flux.c.danger, style = MaterialTheme.typography.bodyMedium)
 }
 
 private fun Toast(texte: String, contexte: android.content.Context) =
