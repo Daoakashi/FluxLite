@@ -60,7 +60,7 @@ fun CarteSecuriteCompte(vm: AppViewModel) {
     Section("Sécurité du compte Flux")
     Carte {
         LigneReglage(Ico.BOUCLIER, "Double authentification",
-            if (actif) "Activée · appli d'authentification et codes de secours" else "Recommandée ; obligatoire pour gérer les accès") {
+            if (actif) "Activée · appli d'authentification et codes de secours" else "Recommandée : protège votre compte si votre mot de passe est volé") {
             Interrupteur(actif) { v -> if (v) vm.preparerTotp() else retirer = true }
         }
         LigneReglage(Ico.CADENAS, "Changer de mot de passe", "Vos autres appareils seront déconnectés", onClick = { mdp = true })

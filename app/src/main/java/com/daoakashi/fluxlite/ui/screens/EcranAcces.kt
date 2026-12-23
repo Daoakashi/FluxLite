@@ -82,20 +82,20 @@ fun EcranAcces(vm: AppViewModel, machine: MachineFlux, fermer: () -> Unit) {
             }
             if (!double) {
                 Spacer(Modifier.height(10.dp))
-                Text("Activez la double authentification (Compte › Sécurité du compte) pour inviter et gérer les accès : " +
-                    "votre compte ouvre des caméras.", style = MaterialTheme.typography.bodyMedium, color = c.danger,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.danger.copy(alpha = 0.1f)).padding(12.dp))
+                Text("Conseil : activez la double authentification (Compte › Sécurité du compte). Votre compte ouvre des " +
+                    "caméras : avec elle, un mot de passe volé ne suffit pas.", style = MaterialTheme.typography.bodyMedium, color = c.attention,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.attention.copy(alpha = 0.1f)).padding(12.dp))
             }
             Spacer(Modifier.height(12.dp))
             Bouton("Inviter une personne", { edition = Edition(null, "membre", Droits(direct = true, alertes = true, cameras = null)) },
-                Modifier.fillMaxWidth(), icone = Ico.PERSONNE, actif = double)
+                Modifier.fillMaxWidth(), icone = Ico.PERSONNE)
             Section("Personnes (${a?.membres?.size ?: 0})")
             Carte {
                 for ((n, m) in a?.membres.orEmpty().withIndex()) {
                     if (n > 0) HorizontalDivider(color = c.trait.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
                     val modifiable = m.role != "detenteur" && m.id != a?.moi?.id && (jeSuisDetenteur || m.role == "membre")
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = modifiable && double) { edition = Edition(m.email, m.role, m.droits, m.id) }
+                        .clickable(enabled = modifiable) { edition = Edition(m.email, m.role, m.droits, m.id) }
                         .padding(vertical = 8.dp, horizontal = 4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(m.nomComplet + if (m.id == a?.moi?.id) " · vous" else "", style = MaterialTheme.typography.titleSmall,
@@ -104,7 +104,7 @@ fun EcranAcces(vm: AppViewModel, machine: MachineFlux, fermer: () -> Unit) {
                         }
                         Text(m.email + if (m.deuxFacteurs) " · double authentification" else "", style = MaterialTheme.typography.bodySmall, color = c.texte2)
                         Text(resumeDroits(m.role, m.droits), style = MaterialTheme.typography.bodySmall, color = c.texte3)
-                        if (modifiable && double) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        if (modifiable) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                             Bouton("Droits", { edition = Edition(m.email, m.role, m.droits, m.id) }, Modifier.weight(1f), StyleBouton.DISCRET)
                             Bouton("Retirer", { retrait = m }, Modifier.weight(1f), StyleBouton.DANGER)
                             if (jeSuisDetenteur) Bouton("Propriété", { transfert = m }, Modifier.weight(1f), StyleBouton.FANTOME)
@@ -143,8 +143,7 @@ fun EcranAcces(vm: AppViewModel, machine: MachineFlux, fermer: () -> Unit) {
             title = { Text("Transférer la propriété ?", color = c.texte) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${m.nomComplet} deviendra le détenteur de « ${machine.nom} ». Vous resterez administrateur. " +
-                        "Il doit avoir activé la double authentification.", color = c.texte2)
+                    Text("${m.nomComplet} deviendra le détenteur de « ${machine.nom} ». Vous resterez administrateur.", color = c.texte2)
                     Champ(mdp, { mdp = it }, "Votre mot de passe", motDePasse = true)
                 }
             },

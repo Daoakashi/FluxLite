@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,7 +131,7 @@ fun EcranBienvenue(vm: AppViewModel) {
             when (etape) {
                 "inscription" -> FormulaireInscription(vm, occupe)
                 "verification" -> FormulaireCode(vm, occupe, ec.email)
-                "deux_facteurs" -> FormulaireDeuxFacteurs(vm, occupe, ec.email, ec.motDePasse)
+                "deux_facteurs" -> FormulaireDeuxFacteurs(vm, occupe, ec.email, ec.motDePasse, ec.souvenir)
                 "oubli", "oubli_code" -> FormulaireOubli(vm, occupe, ec.email, etape == "oubli_code")
                 else -> FormulaireConnexion(vm, occupe, ec.email)
             }
@@ -146,11 +147,19 @@ fun EcranBienvenue(vm: AppViewModel) {
 private fun FormulaireConnexion(vm: AppViewModel, occupe: Boolean, mail0: String) {
     var mail by rememberSaveable(mail0) { mutableStateOf(mail0) }
     var mdp by rememberSaveable { mutableStateOf("") }
+    var souvenir by rememberSaveable { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Champ(mail, { mail = it.trim() }, "Adresse mail", clavier = KeyboardType.Email, remplissage = TypeRemplissage.Username)
         Champ(mdp, { mdp = it }, "Mot de passe", motDePasse = true, remplissage = TypeRemplissage.Password)
-        Spacer(Modifier.height(4.dp))
-        Bouton("Se connecter", { vm.connexionCompte(mail, mdp) }, Modifier.fillMaxWidth(),
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { souvenir = !souvenir }) {
+            androidx.compose.material3.Checkbox(souvenir, { souvenir = it })
+            Column {
+                Text("Se souvenir de moi", style = MaterialTheme.typography.bodyLarge, color = Flux.c.texte)
+                Text(if (souvenir) "Vous restez connecté sur ce téléphone." else "Déconnexion automatique après 12 heures.",
+                    style = MaterialTheme.typography.bodySmall, color = Flux.c.texte3)
+            }
+        }
+        Bouton("Se connecter", { vm.connexionCompte(mail, mdp, souvenir = souvenir) }, Modifier.fillMaxWidth(),
             actif = RE_MAIL.matches(mail) && mdp.isNotEmpty(), chargement = occupe)
         Bouton("Mot de passe oublié ?", { vm.etapeCompte("oubli", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
     }
@@ -204,7 +213,7 @@ private fun FormulaireCode(vm: AppViewModel, occupe: Boolean, mail: String) {
 }
 
 @Composable
-private fun FormulaireDeuxFacteurs(vm: AppViewModel, occupe: Boolean, mail: String, mdp: String) {
+private fun FormulaireDeuxFacteurs(vm: AppViewModel, occupe: Boolean, mail: String, mdp: String, souvenir: Boolean = true) {
     val c = Flux.c
     var code by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -216,7 +225,7 @@ private fun FormulaireDeuxFacteurs(vm: AppViewModel, occupe: Boolean, mail: Stri
         Text("Saisissez le code à 6 chiffres de votre appli d'authentification (Google Authenticator…), ou un de vos " +
             "codes de secours (XXXX-XXXX).", style = MaterialTheme.typography.bodyMedium, color = c.texte2)
         Champ(code, { code = it.take(12) }, "Code", clavier = KeyboardType.Ascii, remplissage = TypeRemplissage.SmsOtpCode)
-        Bouton("Vérifier", { vm.connexionCompte(mail, mdp, code) }, Modifier.fillMaxWidth(),
+        Bouton("Vérifier", { vm.connexionCompte(mail, mdp, code, souvenir) }, Modifier.fillMaxWidth(),
             actif = code.count { it.isLetterOrDigit() } >= 6, chargement = occupe)
         Bouton("Annuler", { vm.etapeCompte("connexion", mail) }, Modifier.fillMaxWidth(), StyleBouton.FANTOME)
     }

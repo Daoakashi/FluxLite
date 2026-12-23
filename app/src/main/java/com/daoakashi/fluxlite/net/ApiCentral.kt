@@ -69,9 +69,10 @@ class ApiCentral(private val base: String, private val jeton: String? = null) {
             put("version_app", BuildConfig.VERSION_NAME)
         })
 
-    suspend fun connexion(email: String, motDePasse: String, cleAppareil: String, code: String? = null): SessionFlux =
+    suspend fun connexion(email: String, motDePasse: String, cleAppareil: String, code: String? = null,
+                          souvenir: Boolean = true): SessionFlux =
         appel("POST", "/connexion", buildJsonObject {
-            put("email", email); put("mot_de_passe", motDePasse); put("cle_appareil", cleAppareil)
+            put("email", email); put("mot_de_passe", motDePasse); put("cle_appareil", cleAppareil); put("souvenir", souvenir)
             put("appareil", appareilCourant()); put("version_app", BuildConfig.VERSION_NAME)
             code?.let { put("code", it) }
         })
