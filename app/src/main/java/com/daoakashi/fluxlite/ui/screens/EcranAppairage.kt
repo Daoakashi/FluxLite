@@ -63,7 +63,6 @@ fun EcranAppairage(vm: AppViewModel) {
         recu?.let {
             adresse = it.hotes.first(); port = it.port.toString(); cle = CleServeur.formater(it.cle)
             vm.appairageRecu.value = null
-            vm.retenirPrise(it)
             connecter(it.hotes, it.port, it.cle, it.relais)
         }
     }
@@ -76,7 +75,6 @@ fun EcranAppairage(vm: AppViewModel) {
                 if (a == null) vm.messages.tryEmit("Ce QR code ne vient pas de Flux (page FluxLite).")
                 else {
                     adresse = a.hotes.first(); port = a.port.toString(); cle = CleServeur.formater(a.cle)
-                    vm.retenirPrise(a)
                     connecter(a.hotes, a.port, a.cle, a.relais)
                 }
             }

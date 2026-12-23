@@ -98,9 +98,7 @@ data class EtatCompte(
 data class EtatEntree(val enCours: Boolean = false, val erreur: String? = null, val statut: String? = null)
 
 /** Données d'appairage lues dans le QR code (ou le lien fluxlite://). relais : propre au PC Flux, souvent vide. */
-/** prise : code de prise de possession, présent dans le QR tant que le PC n'a pas de propriétaire. */
-data class Appairage(val hotes: List<String>, val port: Int, val cle: String, val nom: String, val relais: String = "",
-                     val prise: String = "")
+data class Appairage(val hotes: List<String>, val port: Int, val cle: String, val nom: String, val relais: String = "")
 
 fun lireLienAppairage(texte: String): Appairage? = try {
     val u = Uri.parse(texte.trim())
@@ -109,8 +107,7 @@ fun lireLienAppairage(texte: String): Appairage? = try {
         val hotes = u.getQueryParameter("h").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (!CleServeur.estValide(cle) || hotes.isEmpty()) null
         else Appairage(hotes, u.getQueryParameter("p")?.toIntOrNull() ?: 47810, cle, u.getQueryParameter("n") ?: "Flux",
-            Relais.lire(u.getQueryParameter("r"))?.toString().orEmpty(),
-            u.getQueryParameter("c").orEmpty().uppercase().filter { it.isLetterOrDigit() }.take(16))
+            Relais.lire(u.getQueryParameter("r"))?.toString().orEmpty())
     }
 } catch (_: Exception) {
     null
@@ -418,13 +415,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Entrée sur l'enregistreur courant : laissez-passer du serveur Flux + défi signé par la clé de l'appareil. */
-    /** Code de prise lu dans le QR : utilisé tout seul si l'enregistreur n'a pas encore de propriétaire. */
-    private var prisePendante: Pair<String, String>? = null   // (clé du PC, code)
-
-    fun retenirPrise(a: Appairage) {
-        prisePendante = if (a.prise.isNotBlank()) CleServeur.normaliser(a.cle) to a.prise else null
-    }
-
     fun entrer(): kotlinx.coroutines.Job = viewModelScope.launch {
         val cle = reglages.maintenant().serveur?.cle ?: return@launch
         if (_entree.value.enCours) return@launch
@@ -437,15 +427,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             resetDernier()
             redemarrerVeille()
         } catch (e: Exception) {
-            val statut = (e as? ErreurApi)?.statut
-            val pendante = prisePendante
-            prisePendante = null
-            if (statut == "non_membre" && pendante != null && pendante.first == CleServeur.normaliser(cle)) {
-                _entree.value = EtatEntree(enCours = true)
-                prendrePossession(pendante.second)       // QR scanné sur un PC sans propriétaire : rien à saisir
-                return@launch
-            }
-            _entree.value = EtatEntree(erreur = messageErreur(e), statut = statut)
+            _entree.value = EtatEntree(erreur = messageErreur(e), statut = (e as? ErreurApi)?.statut)
         }
     }
 
