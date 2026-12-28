@@ -192,9 +192,16 @@ private fun DialogueDroits(e: Edition, cameras: List<String>, detenteur: Boolean
                 Spacer(Modifier.height(8.dp))
                 Pilules(listOfNotNull("membre" to "Membre", ("admin" to "Administrateur").takeIf { detenteur }), role, { role = it })
                 Spacer(Modifier.height(8.dp))
-                if (admin) Text("Un administrateur voit tout et gère les membres (pas les autres administrateurs).",
-                    style = MaterialTheme.typography.bodySmall, color = c.texte2)
-                else {
+                if (admin) {
+                    Text("Un administrateur voit tout et gère les membres (pas les autres administrateurs).",
+                        style = MaterialTheme.typography.bodySmall, color = c.texte2)
+                    if (detenteur) {
+                        Spacer(Modifier.height(6.dp))
+                        Case("Peut exporter photos et vidéos (police, preuve, droit d'accès)", d.exporter) { d = d.copy(exporter = it) }
+                        Text("Chaque export est inscrit au registre du PC, avec un motif. Double authentification obligatoire. " +
+                            "Un membre ne peut jamais exporter.", style = MaterialTheme.typography.bodySmall, color = c.texte3)
+                    }
+                } else {
                     for ((cle, libelle) in LIBELLES_DROITS) Case(libelle, valeur(cle)) { cocher(cle, it) }
                     Spacer(Modifier.height(6.dp))
                     Text("Caméras", style = MaterialTheme.typography.titleSmall, color = c.texte)

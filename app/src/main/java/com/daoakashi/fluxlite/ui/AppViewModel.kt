@@ -26,6 +26,7 @@ import com.daoakashi.fluxlite.net.ErreurApi
 import com.daoakashi.fluxlite.net.EtatArmement
 import com.daoakashi.fluxlite.net.EtatPilotage
 import com.daoakashi.fluxlite.net.Evenement
+import com.daoakashi.fluxlite.net.ReponseExport
 import com.daoakashi.fluxlite.net.InfoServeur
 import com.daoakashi.fluxlite.net.PlageHoraire
 import com.daoakashi.fluxlite.net.Profil
@@ -49,7 +50,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** Version des conditions d'utilisation affichées dans l'application (identique côté serveur Flux). */
-const val CGU_VERSION = "2026-10"
+const val CGU_VERSION = "2026-12"
 
 enum class Etape { CHARGEMENT, COMPTE, APPAIRAGE, CGU, CONNEXION, PRINCIPAL }
 
@@ -164,6 +165,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val profilConnu = _profilConnu.asStateFlow()
 
     init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { purgerFichiers(false) }
         viewModelScope.launch {
             app.sessionPerdue.collect { m ->
                 _profil.value = null
@@ -176,10 +178,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Captures d'écran interdites par le propriétaire d'un enregistreur suivi (le réglage du téléphone ne compte plus). */
+    private val _capturesImposees = MutableStateFlow(false)
+    val capturesImposees = _capturesImposees.asStateFlow()
+
     private suspend fun chargerInfo(s: Serveur) {
         try {
             val i = Api(s).info()
             _info.value = i
+            if (i.capturesInterdites) _capturesImposees.value = true
             if (i.nom != s.nom) reglages.renommerServeur(i.nom)
             // Le PC Flux peut changer de relais : on suit (vide = relais du site).
             val relais = Relais.lire(i.relais)?.toString().orEmpty()
@@ -386,6 +393,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Déconnexion du compte Flux : toutes les sessions sur les PC sont fermées sur ce téléphone. */
     fun deconnexionCompte() = lancer {
         runCatching { app.central().deconnexion() }
+        purgerFichiers(true)
         AlertService.arreter(getApplication())
         reglages.oublierCompte()
         _moi.value = null
@@ -684,6 +692,59 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Client d'un PC Flux suivi (vide = serveur courant). */
     suspend fun apiDe(cle: String): Api? = app.apiDe(cle)
+
+    // --- export encadré (Flux 0.16.3, avis juridique du 28/12/2026) --------------------------------------
+    /** Le détenteur exporte toujours ; un administrateur seulement si le détenteur lui a donné le droit. */
+    fun peutExporter(srv: String): Boolean {
+        val cle = srv.ifBlank { etat.value?.serveur?.cle.orEmpty() }
+        val m = _moi.value?.machines?.firstOrNull { it.cle == cle } ?: return false
+        return m.role == "detenteur" || (m.role == "admin" && m.droits.exporter)
+    }
+
+    /** Exporte : le PC gèle l'original et inscrit l'export au registre ; le téléphone garde la copie filigranée 7 jours
+     *  dans son stockage privé (jamais la galerie). Rien n'est téléchargé pour une « preuve » : elle reste sur le PC. */
+    fun exporter(e: Evenement, motif: String, reference: String, destinataire: String,
+                 fini: (ReponseExport, java.io.File?) -> Unit) = lancerDialogue {
+        val api = app.apiDe(e.srv) ?: throw IllegalStateException("Ce PC Flux n'est pas connecté.")
+        val r = try {
+            api.exporter(e.id, motif, reference.trim(), destinataire.trim())
+        } catch (x: com.daoakashi.fluxlite.net.ErreurApi) {
+            if (x.statut == "deux_facteurs_requis") throw IllegalStateException(
+                "Exporter demande la double authentification : activez-la dans Compte › Sécurité du compte Flux, " +
+                    "puis reconnectez-vous au PC Flux.")
+            throw x
+        }
+        val fichier = if (r.partagePermis) {
+            val dossier = java.io.File(getApplication<android.app.Application>().filesDir, "exports")
+            api.telechargerExport(r.id, java.io.File(dossier,
+                "flux_export_${e.srv.filter { it.isLetterOrDigit() }.take(8)}_${r.id}.${if (r.type == "video") "mp4" else "jpg"}"))
+        } else null
+        fini(r, fichier)
+    }
+
+    /** Exports de plus de 7 jours et vidéos en cache de plus de 24 h ; tout, à la déconnexion. */
+    fun purgerFichiers(tout: Boolean) {
+        val ctx = getApplication<android.app.Application>()
+        val t = System.currentTimeMillis()
+        listOf(java.io.File(ctx.filesDir, "exports") to 7L * 86_400_000, java.io.File(ctx.cacheDir, "clips") to 86_400_000L)
+            .forEach { (dossier, age) ->
+                dossier.listFiles()?.forEach { f -> if (tout || t - f.lastModified() > age) f.delete() }
+            }
+    }
+
+    /** Suppression du compte Flux (droit à l'effacement) ; le téléphone oublie tout ensuite. */
+    fun supprimerCompte(motDePasse: String, code: String?, fini: () -> Unit) = lancerDialogue {
+        val r = app.central().supprimerCompte(motDePasse, code)
+        purgerFichiers(true)
+        runCatching { AlertService.arreter(getApplication()) }
+        reglages.oublierCompte()
+        _moi.value = null
+        _profil.value = null
+        _cameras.value = EtatCameras()
+        _journal.value = EtatJournal()
+        messages.tryEmit(r.message ?: "Compte supprimé.")
+        fini()
+    }
 
     fun masquer(cameraId: String, masquee: Boolean) = viewModelScope.launch { reglages.masquer(cameraId, masquee) }
     fun basculerMuette(cameraId: String) = viewModelScope.launch { reglages.basculerMuette(cameraId) }

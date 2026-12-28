@@ -98,6 +98,12 @@ class ApiCentral(private val base: String, private val jeton: String? = null) {
 
     suspend fun moi(): MoiFlux = appel("GET", "/moi")
 
+    /** Supprime le compte Flux (RGPD art. 17). Refusé tant qu'on est détenteur d'un enregistreur. */
+    suspend fun supprimerCompte(motDePasse: String, code: String?): ReponseFlux =
+        appel("POST", "/compte/supprimer", buildJsonObject {
+            put("mot_de_passe", motDePasse); code?.takeIf { it.isNotBlank() }?.let { put("code", it) }
+        })
+
     // --- enregistreurs ------------------------------------------------------------------------------
     suspend fun prise(cle: String, code: String): PriseFlux =
         appel("POST", "/prise", buildJsonObject { put("cle", cle); put("code", code) })

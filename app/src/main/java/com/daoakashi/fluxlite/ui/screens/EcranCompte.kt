@@ -86,6 +86,9 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     var autreChoisi by remember { mutableStateOf<com.daoakashi.fluxlite.data.ServeurEnregistre?>(null) }
     var gererAcces by remember { mutableStateOf<com.daoakashi.fluxlite.net.MachineFlux?>(null) }
     val moi by vm.moi.collectAsState()
+    val erreurDlg by vm.erreurDialogue.collectAsState()
+    val occupeDlg by vm.occupe.collectAsState()
+    val capturesImposees by vm.capturesImposees.collectAsState()
     val e = etat ?: return
 
     // Permissions et batterie relues à chaque retour sur l'écran
@@ -200,13 +203,18 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
 
             Section("Confidentialité")
             Carte {
-                LigneReglage(Ico.OEIL_BARRE, "Bloquer les captures d'écran", "Protège les images des caméras (recommandé)") {
+                if (capturesImposees) LigneReglage(Ico.OEIL_BARRE, "Captures d'écran bloquées",
+                    "Imposé par le propriétaire de l'enregistreur. Pour sortir une image : « Exporter » (motif, registre).")
+                else LigneReglage(Ico.OEIL_BARRE, "Bloquer les captures d'écran", "Protège les images des caméras (recommandé)") {
                     Interrupteur(e.bloquerCaptures) { vm.bloquerCaptures(it) }
                 }
                 LigneReglage(Ico.BOUCLIER, "Conditions d'utilisation et RGPD", "Version acceptée : ${profil?.cguVersion ?: e.cguAcceptee ?: "—"}",
                     onClick = { dialogue = Dialogue.CGU })
-                LigneReglage(Ico.TELECHARGER, "Mes données (RGPD)", "Accès ou effacement de votre compte : écrivez-nous (Feedback)",
+                LigneReglage(Ico.TELECHARGER, "Mes données (RGPD)", "Une question sur vos données : écrivez-nous (Feedback)",
                     onClick = { dialogue = Dialogue.FEEDBACK })
+                if (moi != null) LigneReglage(Ico.POUBELLE, "Supprimer mon compte Flux",
+                    "Efface votre compte et vos accès. Impossible tant que vous êtes propriétaire d'un enregistreur.",
+                    onClick = { dialogue = Dialogue.SUPPRESSION })
             }
 
             Section("Serveurs Flux")
@@ -286,7 +294,9 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
     }
 
     when (dialogue) {
-        Dialogue.PROFIL, Dialogue.MOT_DE_PASSE, Dialogue.SUPPRESSION -> dialogue = null
+        Dialogue.PROFIL, Dialogue.MOT_DE_PASSE -> dialogue = null
+        Dialogue.SUPPRESSION -> DialogueSuppression(moi?.compte?.deuxFacteurs == true, erreurDlg, occupeDlg,
+            { dialogue = null; vm.erreurDialogue.value = null }) { mdp, code -> vm.supprimerCompte(mdp, code) { dialogue = null } }
         Dialogue.DECONNEXION -> Confirmation("Se déconnecter ?", "Vous ne recevrez plus d'alertes sur ce téléphone jusqu'à " +
             "votre prochaine connexion à votre compte Flux.", "Se déconnecter", { dialogue = null }) { vm.deconnexionCompte(); dialogue = null }
         Dialogue.SERVEUR -> Confirmation("Retirer ce serveur ?", "FluxLite oubliera ce serveur, sa clé et votre session " +
@@ -409,21 +419,31 @@ private fun DialogueMotDePasse(fermer: () -> Unit, valider: (String, String) -> 
 }
 
 @Composable
-private fun DialogueSuppression(fermer: () -> Unit, valider: (String) -> Unit) {
+private fun DialogueSuppression(deuxFacteurs: Boolean, erreur: String?, occupe: Boolean, fermer: () -> Unit,
+                                valider: (String, String?) -> Unit) {
     val c = Flux.c
     var mdp by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = fermer, containerColor = c.panneau,
         icon = { Icone(Ico.POUBELLE, couleur = c.danger) },
-        title = { Text("Supprimer mon compte", color = c.texte) },
+        title = { Text("Supprimer mon compte Flux", color = c.texte) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Votre compte, vos sessions et vos informations seront effacés du serveur. Cette action est définitive.",
-                    color = c.texte2)
+                Text("Votre compte, vos sessions, vos accès aux enregistreurs et les exports gardés sur ce téléphone seront " +
+                    "effacés. Cette action est définitive. Si vous êtes propriétaire d'un enregistreur, transmettez-le ou " +
+                    "réinitialisez-le d'abord sur le PC Flux.", color = c.texte2)
                 Champ(mdp, { mdp = it }, "Mot de passe pour confirmer", motDePasse = true)
+                if (deuxFacteurs) Champ(code, { code = it.filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(12) },
+                    "Code de l'appli d'authentification", clavier = androidx.compose.ui.text.input.KeyboardType.Number)
+                erreur?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = { TextButton({ valider(mdp) }, enabled = mdp.isNotEmpty()) { Text("Supprimer définitivement", color = c.danger) } },
+        confirmButton = {
+            TextButton({ valider(mdp, code.ifBlank { null }) }, enabled = !occupe && mdp.isNotEmpty() && (!deuxFacteurs || code.length >= 6)) {
+                Text("Supprimer définitivement", color = c.danger)
+            }
+        },
         dismissButton = { TextButton(fermer) { Text("Annuler", color = c.texte2) } },
     )
 }

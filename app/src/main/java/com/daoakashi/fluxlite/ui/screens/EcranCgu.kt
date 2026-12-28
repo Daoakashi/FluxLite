@@ -37,43 +37,60 @@ import com.daoakashi.fluxlite.ui.icons.Ico
 import com.daoakashi.fluxlite.ui.icons.Icone
 import com.daoakashi.fluxlite.ui.theme.Flux
 
-/** Conditions d'utilisation et rappel RGPD : texte court, clair et professionnel. */
+/** Conditions d'utilisation et information RGPD (version 2026-12 : comptes Flux, export encadré, suppression du compte). */
 fun articlesCgu(info: InfoServeur?): List<Pair<String, String>> {
-    val responsable = info?.responsable?.takeIf { it.isNotBlank() } ?: "l'entreprise qui exploite le serveur Flux auquel vous vous connectez"
+    val responsable = info?.responsable?.takeIf { it.isNotBlank() } ?: "l'entreprise qui exploite l'enregistreur Flux auquel vous accédez"
     val contact = info?.contact?.takeIf { it.isNotBlank() }?.let { " à l'adresse $it" } ?: " auprès de ce responsable"
     val duree = info?.conservationJournal ?: 7
     return listOf(
-        "1. Objet" to "FluxLite permet aux personnes autorisées de consulter en direct les caméras d'un système de " +
-            "vidéosurveillance Flux et d'en recevoir les alertes. L'application ne fonctionne qu'avec un serveur Flux " +
-            "privé ; elle n'est pas un service public.",
-        "2. Accès et compte" to "Votre compte est personnel. Il est validé par le responsable du serveur, qui décide des " +
-            "caméras auxquelles vous avez accès. Vous gardez votre mot de passe secret et signalez sans délai toute " +
-            "utilisation suspecte. Le responsable peut suspendre ou supprimer un compte à tout moment.",
-        "3. Bon usage des images" to "Les images montrent des personnes : ce sont des données personnelles. Vous les " +
-            "consultez uniquement pour la mission de sécurité qui vous est confiée. Il est interdit de les enregistrer, " +
-            "de faire des captures d'écran, de les diffuser ou de les utiliser à d'autres fins. Toute infraction peut " +
-            "entraîner la suppression du compte et engager votre responsabilité.",
-        "4. Responsable du traitement" to "Le responsable du traitement de vos données est $responsable. Les données " +
-            "sont stockées sur son propre serveur Flux, et non chez l'éditeur de l'application ni chez un hébergeur tiers.",
-        "5. Données vous concernant" to "Nom, prénom, adresse mail, société indiquée, empreinte chiffrée du mot de passe " +
-            "(jamais le mot de passe lui-même), date d'acceptation des présentes conditions, et des informations " +
-            "techniques de connexion : modèle et version du téléphone, version de FluxLite, adresse IP, dates de " +
-            "connexion. Elles servent à sécuriser l'accès (base légale : exécution du contrat et intérêt légitime de " +
-            "sécurité) et sont conservées tant que le compte existe.",
-        "6. Alertes et journal" to "Les alertes et leurs photos sont conservées $duree jour(s) sur le serveur puis " +
-            "effacées. Sur ce téléphone, rien n'est enregistré dans la galerie ; les captures d'écran peuvent être " +
-            "bloquées (réglage activé par défaut).",
-        "7. Sécurité" to "Les échanges sont chiffrés (TLS) et liés à la clé unique du serveur : FluxLite refuse tout " +
-            "serveur qui ne présente pas cette clé. La session est chiffrée sur le téléphone par le coffre-fort Android.",
-        "8. Vos droits (RGPD)" to "Vous pouvez accéder à vos données, les rectifier, les exporter, demander leur " +
-            "effacement, vous opposer à leur traitement ou en demander la limitation. L'onglet Compte permet d'exporter " +
-            "vos données et de supprimer votre compte. Pour toute autre demande, adressez-vous au responsable$contact. " +
-            "Vous pouvez aussi saisir l'autorité de protection des données (APD en Belgique, CNIL en France).",
-        "9. Feedback" to "Le bouton Feedback ouvre votre messagerie ou GitHub avec un message que vous relisez avant de " +
-            "l'envoyer ; rien n'est envoyé automatiquement. Il est adressé à l'éditeur (DMS Security), pas au responsable du serveur.",
-        "10. Logiciel libre" to "FluxLite est un logiciel libre (GNU AGPL-3.0) fourni sans garantie, développé avec l'aide " +
+        "1. Objet" to "FluxLite permet aux personnes autorisées de voir en direct les caméras d'un système de " +
+            "vidéosurveillance Flux, d'en recevoir les alertes et de consulter son journal. L'application fonctionne avec " +
+            "un compte Flux et un enregistreur Flux privé ; elle n'est pas un service public.",
+        "2. Compte et accès" to "Votre compte Flux est personnel. Le propriétaire d'un enregistreur (ou un administrateur) " +
+            "vous invite et choisit vos droits et vos caméras ; il peut les changer ou les retirer à tout moment. Gardez " +
+            "votre mot de passe secret et signalez toute utilisation suspecte. La double authentification est recommandée, " +
+            "et obligatoire pour exporter des images.",
+        "3. Usage des images et export" to "Les images montrent des personnes : ce sont des données personnelles. Elles ne " +
+            "servent qu'à la mission de sécurité confiée par $responsable. Seules les personnes qui ont le droit " +
+            "« Exporter » peuvent extraire une photo ou une vidéo, et seulement pour un motif prévu : police ou justice, " +
+            "preuve d'un vol ou d'un sinistre, droit d'accès d'une personne filmée (les autres personnes floutées). Chaque " +
+            "export est inscrit au registre de l'enregistreur (qui, quand, motif, destinataire) et la copie porte un " +
+            "filigrane à votre nom ; elle s'efface de ce téléphone après 7 jours. Capturer ou filmer l'écran, publier une " +
+            "image, la montrer à des tiers ou en garder une copie hors du motif est interdit et peut engager votre " +
+            "responsabilité civile et pénale.",
+        "4. Qui traite vos données" to "Le responsable des images est $responsable : les images, les vidéos et le " +
+            "journal restent sur son enregistreur Flux (son PC). Votre compte Flux (nom, prénom, adresse mail, empreinte " +
+            "chiffrée du mot de passe — jamais le mot de passe —, double authentification, appareils connectés, journal " +
+            "d'audit des actions sur le compte) est géré par DMS Security, éditeur de Flux, pour le compte de ce " +
+            "responsable, sur l'infrastructure de Cloudflare (données stockées dans l'Union européenne). Les mails " +
+            "(codes, invitations, alertes si vous les activez) passent par un service de messagerie utilisé par DMS " +
+            "Security. Aucune image n'est stockée chez DMS Security ; en accès hors WiFi, le flux chiffré transite par " +
+            "un relais sans y être enregistré.",
+        "5. Données de connexion" to "Pour sécuriser l'accès, sont aussi traités : modèle et version du téléphone, " +
+            "version de FluxLite, adresse IP, dates de connexion, et sur l'enregistreur le journal des accès (qui a " +
+            "regardé quelle caméra, quand). Base légale : exécution du contrat et intérêt légitime de sécurité. Le compte " +
+            "est conservé tant qu'il existe ; le journal des accès un an au plus.",
+        "6. Alertes et vidéos" to "Les alertes et leurs photos sont conservées $duree jour(s), les vidéos des passages " +
+            "selon le réglage de l'enregistreur (un mois au plus, trois pour un lieu à risque), puis effacées. Rien " +
+            "n'est enregistré dans la galerie du téléphone. Les captures d'écran sont bloquées par défaut et peuvent " +
+            "être imposées par le propriétaire.",
+        "7. Sécurité" to "Les échanges sont chiffrés (TLS) et liés à la clé unique de chaque enregistreur : FluxLite " +
+            "refuse un enregistreur qui ne présente pas cette clé. Votre accès repose sur une clé propre à ce téléphone, " +
+            "gardée dans le coffre-fort Android.",
+        "8. Vos droits (RGPD)" to "Vous pouvez accéder à vos données, les rectifier, demander leur effacement, vous " +
+            "opposer à leur traitement ou en demander la limitation. Pour supprimer votre compte : Compte › Supprimer mon " +
+            "compte Flux (immédiat), ou demande écrite traitée sous 30 jours. Pour les images où vous apparaissez, " +
+            "adressez-vous au responsable$contact. Vous pouvez saisir l'Autorité de protection des données (APD en " +
+            "Belgique, CNIL en France).",
+        "9. Responsabilité" to "DMS Security fournit le logiciel et ne contrôle ni les images ni les fichiers exportés : " +
+            "leur usage engage le responsable du traitement et la personne qui les exporte. Une détection automatique " +
+            "peut se tromper ; elle ne remplace pas le jugement humain. Rien dans ces conditions ne limite une " +
+            "responsabilité que la loi interdit de limiter.",
+        "10. Feedback" to "Le bouton Feedback ouvre votre messagerie ou GitHub avec un message que vous relisez avant de " +
+            "l'envoyer ; rien n'est envoyé automatiquement. Il est adressé à l'éditeur (DMS Security).",
+        "11. Logiciel libre" to "FluxLite est un logiciel libre (GNU AGPL-3.0) fourni sans garantie, développé avec l'aide " +
             "d'outils d'intelligence artificielle. Code source : github.com/Daoakashi/FluxLite.",
-        "11. Évolution" to "Ces conditions peuvent évoluer ; la nouvelle version vous sera présentée et devra être " +
+        "12. Évolution" to "Ces conditions peuvent évoluer ; la nouvelle version vous est présentée et doit être " +
             "acceptée pour continuer. Version $CGU_VERSION.",
     )
 }
@@ -100,8 +117,8 @@ fun EcranCgu(info: InfoServeur?, surAccepter: () -> Unit, surChangerServeur: (()
                     ) {
                         Icone(Ico.BOUCLIER, taille = 26.dp, couleur = c.accentVif)
                         Spacer(Modifier.width(12.dp))
-                        Text("En bref : un accès personnel, des images à usage professionnel uniquement, vos données " +
-                            "restent sur le serveur de votre responsable et vous gardez tous vos droits RGPD.",
+                        Text("En bref : un accès personnel, des images pour la sécurité uniquement, exportées seulement pour " +
+                            "la police, une preuve ou un droit d'accès. Vous gardez tous vos droits RGPD.",
                             style = MaterialTheme.typography.bodyMedium, color = c.texte)
                     }
                     Spacer(Modifier.height(10.dp))

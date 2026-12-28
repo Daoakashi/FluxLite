@@ -62,8 +62,9 @@ class MainActivity : ComponentActivity() {
 
         // Captures d'écran et aperçu dans les applis récentes bloqués (réglable dans Compte).
         lifecycleScope.launch {
-            vm.etat.collect { e ->
-                if (e?.bloquerCaptures != false) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            kotlinx.coroutines.flow.combine(vm.etat, vm.capturesImposees) { e, imposees -> imposees || e?.bloquerCaptures != false }
+                .collect { bloquer ->
+                if (bloquer) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }

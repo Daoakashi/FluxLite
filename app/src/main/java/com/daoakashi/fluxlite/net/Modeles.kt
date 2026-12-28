@@ -27,6 +27,8 @@ data class InfoServeur(
     /** Relais choisi par ce PC Flux (vide = celui publié sur le site). */
     val relais: String = "",
     @SerialName("relais_actif") val relaisActif: Boolean = false,
+    /** Flux 0.16.3 : le propriétaire impose le blocage des captures d'écran (un membre ne peut pas le lever). */
+    @SerialName("captures_interdites") val capturesInterdites: Boolean = false,
     /** Plugins de Flux qui ont une interface dans FluxLite (Flux 0.14+). */
     val plugins: List<PluginServeur> = emptyList(),
     /** Flux 0.15+ : code par e-mail possible (mails réglés sur le PC Flux). */
@@ -306,6 +308,8 @@ data class Droits(
     val commandes: Boolean = false,
     val armement: Boolean = false,
     val reglages: Boolean = false,
+    /** Flux 0.16.3 : exporter photos et vidéos (police, preuve, droit d'accès). Jamais pour un membre. */
+    val exporter: Boolean = false,
     @Serializable(with = CamerasSerialiseur::class) val cameras: List<String>? = emptyList(),
 ) {
     val toutesCameras get() = cameras == null
@@ -445,4 +449,18 @@ val LIBELLES_DROITS = linkedMapOf(
     "commandes" to "Allumer ou éteindre les caméras, lancer une vidéo",
     "armement" to "Armer et désarmer l'alarme",
     "reglages" to "Voir les réglages et l'état du PC",
+)
+
+/** Réponse de POST /journal/{id}/export (Flux 0.16.3). */
+@Serializable
+data class ReponseExport(
+    val ok: Boolean = false,
+    val id: Int = 0,
+    val type: String = "photo",
+    val empreinte: String = "",
+    val motif: String = "",
+    val fichier: String = "",
+    @SerialName("partage_permis") val partagePermis: Boolean = false,
+    @SerialName("effacer_telephone_apres_jours") val effacerApresJours: Int = 7,
+    val message: String? = null,
 )

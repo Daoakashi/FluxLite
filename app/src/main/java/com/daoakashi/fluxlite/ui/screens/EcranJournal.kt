@@ -32,6 +32,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -234,7 +239,9 @@ private fun LigneEvenement(vm: AppViewModel, e: Evenement, premier: Boolean, der
 @Composable
 private fun GrandePhoto(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
     val image = photoEvenement(vm, e)
-    Visionneuse(e, fermer) { modZoom ->
+    var export by remember { mutableStateOf(false) }
+    if (export) DialogueExport(vm, e) { export = false }
+    Visionneuse(e, fermer, exporter = if (vm.peutExporter(e.srv)) ({ export = true }) else null) { modZoom ->
         if (image != null) Image(image, e.texte, modZoom.fillMaxSize(), contentScale = ContentScale.Fit)
         else CircularProgressIndicator(color = Flux.c.accent)
     }
@@ -246,7 +253,7 @@ private fun GrandePhoto(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
  */
 @Composable
 private fun Visionneuse(e: Evenement, fermer: () -> Unit, controles: @Composable (() -> Unit)? = null,
-                        contenu: @Composable (Modifier) -> Unit) {
+                        exporter: (() -> Unit)? = null, contenu: @Composable (Modifier) -> Unit) {
     val c = Flux.c
     val contexte = androidx.compose.ui.platform.LocalContext.current
     val activite = contexte as? android.app.Activity
@@ -289,6 +296,12 @@ private fun Visionneuse(e: Evenement, fermer: () -> Unit, controles: @Composable
                 Text("×${"%.1f".format(zoom)}", color = Color.White, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000))
                         .clickable { zoom = 1f; decalage = Offset.Zero }.padding(horizontal = 10.dp, vertical = 6.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            exporter?.let {
+                BoutonIcone(it, fond = Color(0x99000000), description = "Exporter (police, preuve, droit d'accès)") {
+                    Icone(Ico.TELECHARGER, couleur = Color.White)
+                }
                 Spacer(Modifier.width(8.dp))
             }
             BoutonIcone({ pleinEcran = !pleinEcran }, fond = if (pleinEcran) c.accent else Color(0x99000000),
@@ -393,7 +406,9 @@ private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 8.dp))
         }
     }) else null
-    Visionneuse(e, fermer, controles) { modZoom ->
+    var export by remember { mutableStateOf(false) }
+    if (export) DialogueExport(vm, e) { export = false }
+    Visionneuse(e, fermer, controles, exporter = if (vm.peutExporter(e.srv)) ({ export = true }) else null) { modZoom ->
         val f = fichier
         when {
             erreur != null -> Text(erreur!!, color = Color.White, style = MaterialTheme.typography.bodyMedium,
@@ -440,4 +455,114 @@ private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
             }
         }
     }
+}
+
+private val MOTIFS_EXPORT = listOf(
+    "police" to "Police ou justice (plainte, réquisition)",
+    "preuve" to "Preuve d'un vol ou d'un sinistre (assureur, avocat)",
+    "acces" to "Droit d'accès d'une personne filmée",
+)
+
+/**
+ * Export encadré (avis juridique du 28/12/2026) : motif obligatoire, avertissement accepté, double authentification.
+ * Le PC Flux gèle l'original (empreinte SHA-256) et inscrit l'export au registre ; le téléphone ne reçoit qu'une copie
+ * filigranée, gardée 7 jours dans son stockage privé, partageable seulement vers la police ou la personne filmée.
+ */
+@Composable
+private fun DialogueExport(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
+    val c = Flux.c
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    val erreur by vm.erreurDialogue.collectAsState()
+    val occupe by vm.occupe.collectAsState()
+    var resultat by remember { mutableStateOf<Pair<com.daoakashi.fluxlite.net.ReponseExport, java.io.File?>?>(null) }
+    val fermerTout = { vm.erreurDialogue.value = null; fermer() }
+    val r = resultat
+    if (r != null) {
+        val (rep, fichier) = r
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = fermerTout, containerColor = c.panneau,
+            icon = { Icone(Ico.BOUCLIER, couleur = c.accent) },
+            title = { Text("Export n° ${rep.id} inscrit au registre", color = c.texte) },
+            text = {
+                Text(buildString {
+                    append("L'original est gelé sur le PC Flux (dossier « preuves ») avec son empreinte :\n")
+                    append(rep.empreinte.chunked(16).joinToString(" ")); append("\n\n")
+                    if (fichier != null) append("La copie filigranée reste dans FluxLite (jamais dans la galerie) et s'efface " +
+                        "d'elle-même dans ${rep.effacerApresJours} jours. Partagez-la seulement avec le destinataire déclaré.")
+                    else append("Pour un assureur ou un avocat, remettez la copie depuis le PC Flux (dossier « preuves ») : " +
+                        "elle ne passe pas par le téléphone.")
+                }, color = c.texte2, style = MaterialTheme.typography.bodyMedium)
+            },
+            confirmButton = {
+                if (fichier != null) TextButton({
+                    val uri = androidx.core.content.FileProvider.getUriForFile(contexte, "${contexte.packageName}.exports", fichier)
+                    val envoi = android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType(if (rep.type == "video") "video/mp4" else "image/jpeg")
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        .putExtra(android.content.Intent.EXTRA_SUBJECT, "Flux — export n° ${rep.id}")
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    contexte.startActivity(android.content.Intent.createChooser(envoi, "Envoyer l'export n° ${rep.id}"))
+                }) { Text("Envoyer au destinataire") }
+                else TextButton(fermerTout) { Text("Compris") }
+            },
+            dismissButton = { if (fichier != null) TextButton(fermerTout) { Text("Fermer", color = c.texte2) } },
+        )
+        return
+    }
+    FormulaireExport(e.clip, erreur, occupe, fermerTout) { motif, reference, destinataire ->
+        vm.exporter(e, motif, reference, destinataire) { rep, f -> resultat = rep to f }
+    }
+}
+
+/** Formulaire d'export : motif, référence, destinataire, avertissement à accepter. */
+@Composable
+internal fun FormulaireExport(video: Boolean, erreur: String?, occupe: Boolean, fermer: () -> Unit,
+                              valider: (String, String, String) -> Unit) {
+    val c = Flux.c
+    var motif by remember { mutableStateOf("police") }
+    var reference by remember { mutableStateOf("") }
+    var destinataire by remember { mutableStateOf("") }
+    var lu by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = fermer, containerColor = c.panneau,
+        icon = { Icone(Ico.TELECHARGER, couleur = c.accent) },
+        title = { Text("Exporter ${if (video) "la vidéo" else "la photo"}", color = c.texte) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Pour quel motif ?", style = MaterialTheme.typography.titleSmall, color = c.texte)
+                for ((cle, libelle) in MOTIFS_EXPORT) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .clickable { motif = cle }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(motif == cle, { motif = cle },
+                        colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = c.accent))
+                    Text(libelle, style = MaterialTheme.typography.bodyMedium, color = c.texte)
+                }
+                Champ(reference, { reference = it.take(120) }, if (motif == "police") "N° de procès-verbal ou de plainte" else "Référence (dossier, sinistre…)",
+                    aide = if (motif == "police") "Obligatoire pour la police" else "Facultatif")
+                Champ(destinataire, { destinataire = it.take(120) }, when (motif) {
+                    "police" -> "Service de police (ex. : zone de police Nord)"
+                    "acces" -> "Personne qui a demandé ses images"
+                    else -> "Destinataire (assureur, avocat…)"
+                })
+                Text("Avertissement", style = MaterialTheme.typography.titleSmall, color = c.texte)
+                Text("Ces images montrent des personnes : ce sont des données personnelles protégées (RGPD, loi caméras du " +
+                    "21 mars 2007). Vous pouvez les remettre seulement à la police ou à la justice, à la personne filmée qui " +
+                    "exerce son droit d'accès (en floutant les autres personnes), ou pour la preuve d'un vol ou d'un sinistre. " +
+                    "Les publier, les montrer à des tiers ou les garder hors de ce motif est interdit et peut être puni.\n\n" +
+                    "Vous en êtes responsable, avec l'exploitant des caméras. DMS Security, éditeur de Flux, ne voit pas ces " +
+                    "images et ne répond pas de leur usage après l'export. L'export est inscrit au registre (qui, quand, motif) " +
+                    "et la copie porte un filigrane à votre nom.",
+                    style = MaterialTheme.typography.bodySmall, color = c.texte2)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { lu = !lu }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(lu, { lu = it }, colors = CheckboxDefaults.colors(checkedColor = c.accent, uncheckedColor = c.texte2))
+                    Text("J'ai lu l'avertissement et j'exporte pour ce motif uniquement", style = MaterialTheme.typography.bodyMedium, color = c.texte)
+                }
+                erreur?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton({ valider(motif, reference, destinataire) },
+                enabled = lu && !occupe && (motif != "police" || reference.isNotBlank())) { Text(if (occupe) "Export…" else "Exporter") }
+        },
+        dismissButton = { TextButton(fermer) { Text("Annuler", color = c.texte2) } },
+    )
 }

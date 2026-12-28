@@ -352,6 +352,23 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
         fichier
     }
 
+    /** Export encadré : motif (police, preuve, acces), référence (n° de PV), destinataire ; 2FA exigée par le PC. */
+    suspend fun exporter(id: Long, motif: String, reference: String, destinataire: String): ReponseExport =
+        envoyer("POST", "/journal/$id/export", buildJsonObject {
+            put("motif", motif); put("reference", reference); put("destinataire", destinataire)
+            put("avertissement_accepte", true)
+        })
+
+    /** Copie filigranée d'un export, dans le stockage privé de l'appli (jamais la galerie). */
+    suspend fun telechargerExport(eid: Int, fichier: java.io.File) = withContext(Dispatchers.IO) {
+        clientFlux.newCall(requete("/exports/$eid/fichier").get().build()).execute().use { r ->
+            if (!r.isSuccessful) verifier(r)
+            fichier.parentFile?.mkdirs()
+            r.body?.byteStream()?.use { e -> fichier.outputStream().use { e.copyTo(it) } } ?: throw ErreurApi(502, "Export vide.")
+        }
+        fichier
+    }
+
     /** Attente longue : rend la main dès qu'une alerte arrive (ou après ~40 s). Sans `depuis` : point de départ. */
     suspend fun attente(depuis: Long?, delai: Int = 40): Attente =
         get(if (depuis == null) "/alertes/attente" else "/alertes/attente?depuis=$depuis&delai=$delai", clientLong)
