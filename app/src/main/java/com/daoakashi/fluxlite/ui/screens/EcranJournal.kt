@@ -42,6 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -228,28 +233,105 @@ private fun LigneEvenement(vm: AppViewModel, e: Evenement, premier: Boolean, der
 
 @Composable
 private fun GrandePhoto(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
-    val c = Flux.c
     val image = photoEvenement(vm, e)
-    Dialog(fermer, DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(c.panneau)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(c.video), contentAlignment = Alignment.Center) {
-                if (image != null) Image(image, e.texte, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                else CircularProgressIndicator(color = c.accent)
+    Visionneuse(e, fermer) { modZoom ->
+        if (image != null) Image(image, e.texte, modZoom.fillMaxSize(), contentScale = ContentScale.Fit)
+        else CircularProgressIndicator(color = Flux.c.accent)
+    }
+}
+
+/**
+ * Photo ou vidéo d'un événement en grand : pincer pour zoomer (jusqu'à ×6) et glisser pour se déplacer, double toucher
+ * pour zoomer/revenir, bouton plein écran horizontal. Sur un téléphone, c'est ce qui permet de voir la détection.
+ */
+@Composable
+private fun Visionneuse(e: Evenement, fermer: () -> Unit, controles: @Composable (() -> Unit)? = null,
+                        contenu: @Composable (Modifier) -> Unit) {
+    val c = Flux.c
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    val activite = contexte as? android.app.Activity
+    var pleinEcran by remember { mutableStateOf(false) }
+    var zoom by remember { mutableStateOf(1f) }
+    var decalage by remember { mutableStateOf(Offset.Zero) }
+    androidx.compose.runtime.DisposableEffect(pleinEcran) {
+        activite?.requestedOrientation = if (pleinEcran) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onDispose { activite?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+    val modZoom = Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = decalage.x; translationY = decalage.y }
+    val gestes = Modifier
+        .pointerInput(Unit) {
+            detectTransformGestures { _, deplacement, z, _ ->
+                zoom = (zoom * z).coerceIn(1f, 6f)
+                // on ne sort pas de l'image : décalage borné par l'agrandissement
+                val maxX = size.width * (zoom - 1f) / 2f
+                val maxY = size.height * (zoom - 1f) / 2f
+                decalage = if (zoom <= 1.01f) Offset.Zero
+                else Offset((decalage.x + deplacement.x).coerceIn(-maxX, maxX), (decalage.y + deplacement.y).coerceIn(-maxY, maxY))
             }
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(e.texte, style = MaterialTheme.typography.titleSmall, color = c.texte)
-                    Text("${e.camera} · ${libelleJour(e.heure)} à ${FORMAT_HEURE.format(Date((e.heure * 1000).toLong()))}",
-                        style = MaterialTheme.typography.bodySmall, color = c.texte2)
+        }
+        .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { p ->
+                if (zoom > 1.05f) { zoom = 1f; decalage = Offset.Zero }
+                else {
+                    zoom = 2.5f
+                    val maxX = size.width * 1.5f / 2f
+                    val maxY = size.height * 1.5f / 2f
+                    decalage = ((Offset(size.width / 2f, size.height / 2f) - p) * 1.5f).let {
+                        Offset(it.x.coerceIn(-maxX, maxX), it.y.coerceIn(-maxY, maxY))
+                    }
                 }
-                BoutonIcone(fermer, fond = c.surface2, description = "Fermer") { Icone(Ico.FERMER) }
+            })
+        }
+    val boutons: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (zoom > 1.05f) {
+                Text("×${"%.1f".format(zoom)}", color = Color.White, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000))
+                        .clickable { zoom = 1f; decalage = Offset.Zero }.padding(horizontal = 10.dp, vertical = 6.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            BoutonIcone({ pleinEcran = !pleinEcran }, fond = if (pleinEcran) c.accent else Color(0x99000000),
+                description = if (pleinEcran) "Quitter le plein écran" else "Plein écran horizontal") {
+                Icone(Ico.PLEIN_ECRAN, couleur = Color.White)
+            }
+            if (pleinEcran) {
+                Spacer(Modifier.width(8.dp))
+                BoutonIcone(fermer, fond = Color(0x99000000), description = "Fermer") { Icone(Ico.FERMER, couleur = Color.White) }
+            }
+        }
+    }
+    Dialog(fermer, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        if (pleinEcran) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clipToBounds().then(gestes), contentAlignment = Alignment.Center) {
+                contenu(modZoom)
+                Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) { boutons() }
+                controles?.let { Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp)) { it() } }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(c.panneau)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).clipToBounds().then(gestes),
+                    contentAlignment = Alignment.Center) {
+                    contenu(modZoom)
+                    Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { boutons() }
+                }
+                controles?.let { Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) { it() } }
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(e.texte, style = MaterialTheme.typography.titleSmall, color = c.texte)
+                        Text("${e.camera} · ${libelleJour(e.heure)} à ${FORMAT_HEURE.format(Date((e.heure * 1000).toLong()))}",
+                            style = MaterialTheme.typography.bodySmall, color = c.texte2)
+                        if (zoom <= 1.05f) Text("Pincez pour zoomer · double toucher pour agrandir", style = MaterialTheme.typography.labelSmall,
+                            color = c.texte3)
+                    }
+                    BoutonIcone(fermer, fond = c.surface2, description = "Fermer") { Icone(Ico.FERMER) }
+                }
             }
         }
     }
 }
 
-
-/** Vidéo d'un passage : téléchargée depuis le PC Flux (droit « journal »), puis lue sur le téléphone. */
+/** Vidéo d'un passage : téléchargée depuis le PC Flux (droit « journal »), puis lue sur le téléphone (zoom possible). */
 @Composable
 private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
     val c = Flux.c
@@ -257,6 +339,11 @@ private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
     var fichier by remember { mutableStateOf<java.io.File?>(null) }
     var erreur by remember { mutableStateOf<String?>(null) }
     var progres by remember { mutableStateOf(0f) }
+    val lecteur = remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    var enLecture by remember { mutableStateOf(false) }
+    var position by remember { mutableStateOf(0) }
+    var duree by remember { mutableStateOf(0) }
+    var ratio by remember { mutableStateOf(16f / 9f) }
     LaunchedEffect(e.srv, e.id) {
         val dossier = java.io.File(contexte.cacheDir, "clips").apply { mkdirs() }
         // petit cache : on garde les 12 dernières vidéos vues
@@ -275,41 +362,81 @@ private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
             }
         }
     }
-    Dialog(fermer, DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(c.panneau)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
-                val f = fichier
-                when {
-                    f != null -> androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { ctx ->
-                            android.widget.VideoView(ctx).apply {
-                                val controles = android.widget.MediaController(ctx)
-                                controles.setAnchorView(this)
-                                setMediaController(controles)
-                                setVideoPath(f.path)
-                                setOnPreparedListener { mp -> mp.isLooping = false; start() }
-                                setOnErrorListener { _, _, _ -> erreur = "Lecture impossible sur ce téléphone."; true }
-                            }
-                        },
-                        onRelease = { it.stopPlayback() },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    erreur != null -> Text(erreur!!, color = Color.White, style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(20.dp))
-                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = c.accent)
-                        if (progres > 0f) Text("${(progres * 100).toInt()} %", color = Color.White,
-                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
-                    }
-                }
+    // avancement de la lecture
+    LaunchedEffect(lecteur.value, enLecture) {
+        while (enLecture) {
+            lecteur.value?.let { runCatching { position = it.currentPosition } }
+            kotlinx.coroutines.delay(200)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { lecteur.value?.let { runCatching { it.stop() }; it.release() }; lecteur.value = null }
+    }
+    val controles: (@Composable () -> Unit)? = if (fichier != null && erreur == null) ({
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            BoutonIcone({
+                val l = lecteur.value ?: return@BoutonIcone
+                if (l.isPlaying) { l.pause(); enLecture = false }
+                else { if (duree > 0 && position >= duree - 300) l.seekTo(0); l.start(); enLecture = true }
+            }, description = if (enLecture) "Pause" else "Lecture") {
+                if (enLecture) Text("❚❚", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                else Icone(Ico.LIRE, couleur = Color.White)
             }
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(e.texte, style = MaterialTheme.typography.titleSmall, color = c.texte)
-                    Text("${e.camera} · ${libelleJour(e.heure)} à ${FORMAT_HEURE.format(Date((e.heure * 1000).toLong()))}",
-                        style = MaterialTheme.typography.bodySmall, color = c.texte2)
-                }
-                BoutonIcone(fermer, fond = c.surface2, description = "Fermer") { Icone(Ico.FERMER) }
+            androidx.compose.material3.Slider(
+                value = if (duree > 0) position.toFloat() / duree else 0f,
+                onValueChange = { v -> lecteur.value?.let { l -> val p = (v * duree).toInt(); l.seekTo(p); position = p } },
+                modifier = Modifier.weight(1f),
+                colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
+            )
+            Text("${position / 1000}/${duree / 1000} s", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 8.dp))
+        }
+    }) else null
+    Visionneuse(e, fermer, controles) { modZoom ->
+        val f = fichier
+        when {
+            erreur != null -> Text(erreur!!, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(20.dp))
+            f != null -> androidx.compose.ui.viewinterop.AndroidView(
+                // TextureView (et non VideoView) : l'image se laisse agrandir et déplacer comme une photo
+                factory = { ctx ->
+                    android.view.TextureView(ctx).apply {
+                        surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                                val l = lecteur.value ?: android.media.MediaPlayer().also { mp ->
+                                    try {
+                                        mp.setDataSource(f.path)
+                                        mp.setOnPreparedListener { p ->
+                                            duree = p.duration
+                                            if (p.videoWidth > 0 && p.videoHeight > 0) ratio = p.videoWidth.toFloat() / p.videoHeight
+                                            p.start(); enLecture = true
+                                        }
+                                        mp.setOnCompletionListener { enLecture = false; position = duree }
+                                        mp.setOnErrorListener { _, _, _ -> erreur = "Lecture impossible sur ce téléphone."; true }
+                                        mp.prepareAsync()
+                                    } catch (ex: Exception) {
+                                        erreur = "Lecture impossible sur ce téléphone."
+                                    }
+                                    lecteur.value = mp
+                                }
+                                l.setSurface(android.view.Surface(st))
+                            }
+                            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                                lecteur.value?.setSurface(null)  // passage plein écran : le lecteur continue sur la nouvelle surface
+                                return true
+                            }
+                            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                        }
+                    }
+                },
+                modifier = modZoom.aspectRatio(ratio, matchHeightConstraintsFirst = true),
+            )
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = c.accent)
+                if (progres > 0f) Text("${(progres * 100).toInt()} %", color = Color.White,
+                    style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }
