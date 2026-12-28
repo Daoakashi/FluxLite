@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,12 +60,27 @@ fun EcranAppairage(vm: AppViewModel) {
 
     fun connecter(hotes: List<String>, p: Int, k: String, relais: String = "") = vm.appairer(hotes, p, k, relais)
 
+    // Lien fluxlite:// reçu d'ailleurs (page web, message) : jamais de connexion sans confirmation (juge sécurité)
+    var aConfirmer by remember { mutableStateOf<com.daoakashi.fluxlite.ui.Appairage?>(null) }
     LaunchedEffect(recu) {
         recu?.let {
             adresse = it.hotes.first(); port = it.port.toString(); cle = CleServeur.formater(it.cle)
             vm.appairageRecu.value = null
-            connecter(it.hotes, it.port, it.cle, it.relais)
+            aConfirmer = it
         }
+    }
+    aConfirmer?.let { a ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { aConfirmer = null }, containerColor = c.panneau,
+            title = { Text("Se connecter à « ${a.nom} » ?", color = c.texte) },
+            text = {
+                Text("Un lien demande à FluxLite de se connecter à ce PC Flux. Continuez seulement si ce lien vient de " +
+                    "vous ou de votre responsable.\n\nClé du PC : ${CleServeur.formater(a.cle)}\nAdresse : ${a.hotes.first()}",
+                    color = c.texte2)
+            },
+            confirmButton = { androidx.compose.material3.TextButton({ aConfirmer = null; connecter(a.hotes, a.port, a.cle, a.relais) }) { Text("Se connecter") } },
+            dismissButton = { androidx.compose.material3.TextButton({ aConfirmer = null }) { Text("Annuler", color = c.texte2) } },
+        )
     }
 
     fun scanner() {

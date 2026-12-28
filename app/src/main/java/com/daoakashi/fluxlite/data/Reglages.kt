@@ -252,6 +252,12 @@ class Reglages(private val context: Context) {
         ecrireAutres(m, lireAutres(m).map { if (it.serveur.cle == cle) it.copy(affiche = affiche) else it })
     }
 
+    /** Enregistreur du compte ajouté sans appairage (partage, nouvel appareil) : il rejoint les serveurs suivis. */
+    suspend fun ajouterAutre(a: ServeurEnregistre) = context.magasin.edit { m ->
+        if (m[K.CLE] == a.serveur.cle) return@edit
+        ecrireAutres(m, lireAutres(m).filter { it.serveur.cle != a.serveur.cle } + a)
+    }
+
     suspend fun majAutre(cle: String, bloc: (ServeurEnregistre) -> ServeurEnregistre) = context.magasin.edit { m ->
         ecrireAutres(m, lireAutres(m).map { if (it.serveur.cle == cle) bloc(it) else it })
     }

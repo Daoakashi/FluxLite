@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** Version des conditions d'utilisation affichées dans l'application (identique côté serveur Flux). */
@@ -232,8 +233,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             messages.tryEmit("Clé invalide : 32 caractères, comme affiché dans Flux (page FluxLite).")
             return
         }
-        if (relais.isNotBlank()) Relais.definirPropre(relais)
-        if (hotes.isEmpty() && Relais.actif() == null) {
+        // relais du lien : seulement pour CE PC (et seulement chiffré, voir Relais.lire)
+        if (relais.isNotBlank()) Relais.definirPropre(cle, relais)
+        if (hotes.isEmpty() && Relais.actif(cle) == null) {
             messages.tryEmit("Indiquez l'adresse du PC Flux (aucun relais Internet connu pour l'instant).")
             return
         }
@@ -344,11 +346,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val m = app.central().moi()
             _moi.value = m
             app.idsMachines = m.machines.associate { it.cle to it.id }
+            synchroniserEnregistreurs(m)
         } catch (e: ErreurApi) {
             if (e.code == 401 && reglages.maintenant().compteJeton != null) {
                 reglages.oublierCompte(); _moi.value = null; messages.tryEmit("Votre session Flux a expiré : reconnectez-vous.")
             }
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Les enregistreurs du compte deviennent les serveurs suivis, sans QR code ni appairage : une invitation acceptée
+     * (ou un nouveau téléphone) fait apparaître le PC tout seul. Le serveur Flux est la racine de confiance : il donne
+     * la clé du PC (épinglée) ; hors du WiFi du magasin, la connexion passe par le relais. Un accès retiré disparaît.
+     */
+    private suspend fun synchroniserEnregistreurs(m: MoiFlux) {
+        val e = reglages.maintenant()
+        if (e.ajoutDepuis != null) return  // appairage manuel en cours : on n'y touche pas
+        val connus = buildSet { e.serveur?.cle?.let { add(it) }; e.autres.forEach { add(it.serveur.cle) } }
+        val nouveaux = m.machines.filter { it.statut == "active" && it.cle !in connus }
+        for (mc in nouveaux) {
+            val s = Serveur(mc.adresses.firstOrNull().orEmpty(), mc.port ?: 47810, mc.cle, mc.nom.ifBlank { "Flux" })
+            if (reglages.maintenant().serveur == null) reglages.enregistrerServeur(s, mc.adresses)
+            else reglages.ajouterAutre(ServeurEnregistre(s, mc.adresses, affiche = true))
+        }
+        // accès retiré (ou enregistreur quitté) : il ne reste pas dans la liste
+        val cles = m.machines.map { it.cle }.toSet()
+        for (a in e.autres) if (a.serveur.cle !in cles) reglages.retirerAutre(a.serveur.cle)
+        if (nouveaux.isEmpty()) return
+        messages.tryEmit(if (nouveaux.size == 1) "« ${nouveaux[0].nom} » ajouté à vos enregistreurs."
+                         else "${nouveaux.size} enregistreurs ajoutés.")
+        // sessions ouvertes en arrière-plan, puis les caméras s'affichent
+        viewModelScope.launch {
+            for (mc in nouveaux) runCatching { if (reglages.maintenant().serveur?.cle != mc.cle) app.ouvrirSession(mc.cle) }
+            runCatching { rafraichirCameras() }
         }
     }
 
@@ -447,7 +478,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun repondreInvitation(id: Int, accepter: Boolean) = lancer {
         app.central().repondre(id, accepter)
-        messages.tryEmit(if (accepter) "Invitation acceptée : ouvrez l'enregistreur dans la liste." else "Invitation refusée.")
+        messages.tryEmit(if (accepter) "Invitation acceptée : l'enregistreur s'ajoute à vos caméras." else "Invitation refusée.")
         app.idsMachines = emptyMap()
         chargerMoi()
     }
@@ -469,6 +500,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun retirerMembre(machine: Int, membre: Int) = gerer(machine) { it.retirer(machine, membre) }
     fun annulerInvitation(machine: Int, inv: Int) = gerer(machine) { it.annulerInvitation(machine, inv) }
     fun transfererPropriete(machine: Int, membre: Int, motDePasse: String) = gerer(machine) { it.transferer(machine, membre, motDePasse) }
+
+    /** Alertes de cet enregistreur par mail (envoyées par le serveur Flux, sans photo). */
+    fun mailAlertes(machine: MachineFlux, actif: Boolean) = lancer {
+        val r = app.central().mailAlertes(machine.id, actif)
+        messages.tryEmit(r.message ?: if (actif) "Alertes par mail activées." else "Alertes par mail coupées.")
+        chargerMoi()
+    }
 
     fun quitterMachine(machine: MachineFlux) = lancer {
         val r = app.central().quitter(machine.id)
@@ -549,7 +587,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Une autre session est refusée par son serveur (expirée, compte suspendu) : on l'oublie et on prévient. */
     private suspend fun sessionAutrePerdue(a: ServeurEnregistre) {
         reglages.majAutre(a.serveur.cle) { it.copy(jeton = null) }
-        messages.tryEmit("${a.serveur.nom} : session expirée. Reconnectez-le dans Compte › Serveurs Flux.")
+        // FluxLite 2 : un nouveau laissez-passer suffit, sans rien demander à l'utilisateur
+        if (runCatching { app.ouvrirSession(a.serveur.cle) }.isFailure)
+            messages.tryEmit("${a.serveur.nom} : accès momentanément impossible (réessai automatique).")
     }
 
     private fun redemarrerVeille() = viewModelScope.launch {
@@ -577,45 +617,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Caméras de tous les PC Flux affichés, repérées par « clé du serveur|identifiant ». */
-    suspend fun rafraichirCameras() {
+    /** Dernier essai d'ouverture de session par serveur (pour ne pas réessayer en boucle un PC éteint). */
+    private val essaisSession = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    suspend fun rafraichirCameras() = kotlinx.coroutines.coroutineScope {
+        val e0 = reglages.maintenant()
+        // serveurs suivis sans session (ajoutés par le compte, ou session perdue) : une tentative par minute au plus
+        val maintenant = System.currentTimeMillis()
+        for (a in e0.autres.filter { it.jeton == null && it.affiche }) {
+            if (maintenant - (essaisSession[a.serveur.cle] ?: 0L) < 60_000) continue
+            essaisSession[a.serveur.cle] = maintenant
+            launch { runCatching { app.ouvrirSession(a.serveur.cle) } }
+        }
         val e = reglages.maintenant()
         val courant = e.serveur
         val autres = e.autres.filter { it.jeton != null && it.affiche }
         val plusieurs = e.serveursAffiches > 1
-        val liste = mutableListOf<Camera>()
-        var erreur: String? = null
-        var sansEntreprise = false
-        var detection = true
-        var pilotage = false
         val api = app.api()
-        if (api != null && courant != null && (e.courantAffiche || autres.isEmpty())) {
+        data class Lot(val cameras: List<Camera> = emptyList(), val erreur: String? = null, val entreprise: Boolean = true,
+                       val detection: Boolean = true, val pilotage: Boolean = false)
+        // tous les serveurs en même temps, chacun avec son délai : un PC éteint ne retarde plus les autres
+        val lotCourant = if (api != null && courant != null && (e.courantAffiche || autres.isEmpty())) async {
             try {
-                val r = api.cameras()
-                sansEntreprise = !r.entreprise
-                detection = r.detection
-                pilotage = r.pilotage
-                liste += r.cameras.map { it.copy(id = idCamera(courant.cle, it.id), serveur = if (plusieurs) courant.nom else "") }
+                val r = kotlinx.coroutines.withTimeout(10_000) { api.cameras() }
+                Lot(r.cameras.map { it.copy(id = idCamera(courant.cle, it.id), serveur = if (plusieurs) courant.nom else "") },
+                    null, r.entreprise, r.detection, r.pilotage)
+            } catch (ex: kotlinx.coroutines.TimeoutCancellationException) {
+                Lot(erreur = "${courant.nom} : ne répond pas.")
             } catch (ex: kotlinx.coroutines.CancellationException) {
                 throw ex
             } catch (ex: Exception) {
                 if (ex is ErreurApi && ex.code == 401) gererErreur(ex)
-                erreur = messageErreur(ex)
+                Lot(erreur = messageErreur(ex))
+            }
+        } else null
+        val lotsAutres = autres.map { a ->
+            async {
+                try {
+                    val r = kotlinx.coroutines.withTimeout(10_000) { Api(a.serveur, a.jeton).cameras() }
+                    Lot(r.cameras.map { it.copy(id = idCamera(a.serveur.cle, it.id), serveur = if (plusieurs) a.serveur.nom else "") },
+                        pilotage = r.pilotage)
+                } catch (ex: kotlinx.coroutines.TimeoutCancellationException) {
+                    Lot(erreur = "${a.serveur.nom} : ne répond pas.")
+                } catch (ex: kotlinx.coroutines.CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    if (ex is ErreurApi && ex.code == 401) sessionAutrePerdue(a)
+                    Lot(erreur = "${a.serveur.nom} : ${messageErreur(ex)}")
+                }
             }
         }
-        for (a in autres) {
-            try {
-                val r = Api(a.serveur, a.jeton).cameras()
-                pilotage = pilotage || r.pilotage
-                liste += r.cameras.map { it.copy(id = idCamera(a.serveur.cle, it.id), serveur = if (plusieurs) a.serveur.nom else "") }
-            } catch (ex: kotlinx.coroutines.CancellationException) {
-                throw ex
-            } catch (ex: Exception) {
-                if (ex is ErreurApi && ex.code == 401) sessionAutrePerdue(a)
-                else if (erreur == null) erreur = "${a.serveur.nom} : ${messageErreur(ex)}"
-            }
-        }
+        val c = lotCourant?.await()
+        val o = lotsAutres.map { it.await() }
+        val liste = (listOfNotNull(c) + o).flatMap { it.cameras }
+        val erreur = c?.erreur ?: o.firstNotNullOfOrNull { it.erreur }
+        val pilotage = (c?.pilotage ?: false) || o.any { it.pilotage }
         _cameras.value = if (liste.isEmpty() && erreur != null) _cameras.value.copy(charge = true, erreur = erreur)
-        else EtatCameras(liste, true, null, sansEntreprise && liste.isEmpty(), detection, pilotage)
+        else EtatCameras(liste, true, if (liste.isEmpty()) null else erreur, c != null && !c.entreprise && liste.isEmpty(),
+            c?.detection ?: true, pilotage)
     }
 
     suspend fun apiCourante(): Api? = app.api()

@@ -72,7 +72,9 @@ public final class Relais {
     }
 
     private static volatile Adresse site;      // relais publié sur le site de Flux
-    private static volatile Adresse propre;    // relais choisi par le PC Flux (lien d'appairage ou /info)
+    private static volatile Adresse propre;    // ancien réglage global (gardé pour les appels sans clé)
+    // relais choisi par chaque PC Flux (clé du PC -> adresse) : un PC ne peut pas changer celui des autres
+    private static final ConcurrentHashMap<String, Adresse> PROPRES = new ConcurrentHashMap<>();
     private static volatile Ecouteur ecouteur;
     private static final ConcurrentHashMap<String, Long> ECHECS_DIRECTS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String> ROUTES = new ConcurrentHashMap<>();
@@ -95,6 +97,10 @@ public final class Relais {
             ws = true;
             t = t.substring(6);
         } else if (bas.startsWith("ws://")) {
+            // relais sans chiffrement : refusé (un PC piraté pourrait détourner les connexions), sauf sur ce
+            // téléphone lui-même (essais)
+            String h = t.substring(5).split("[/:]", 2)[0];
+            if (!h.equals("127.0.0.1") && !h.equals("localhost")) return null;
             ws = true;
             tls = false;
             t = t.substring(5);
@@ -136,6 +142,19 @@ public final class Relais {
 
     public static void definirPropre(String texte) {
         propre = lire(texte);
+    }
+
+    /** Relais propre au PC Flux `cle` (vide = celui du site). */
+    public static void definirPropre(String cle, String texte) {
+        if (cle == null || cle.isEmpty()) return;
+        Adresse a = lire(texte);
+        if (a == null) PROPRES.remove(cle); else PROPRES.put(cle, a);
+    }
+
+    /** Relais pour le PC Flux `cle` : le sien s'il en a choisi un, sinon celui du site. */
+    public static Adresse actif(String cle) {
+        Adresse p = cle == null ? null : PROPRES.get(cle);
+        return p != null ? p : site;
     }
 
     public static void definirEcouteur(Ecouteur e) {
@@ -261,7 +280,7 @@ public final class Relais {
         @Override
         public void connect(SocketAddress destination, int delai) throws IOException {
             InetSocketAddress d = (InetSocketAddress) destination;
-            Adresse relais = actif();
+            Adresse relais = actif(cle);
             InetAddress ip = d.getAddress();
             boolean sansAdresseLocale = ip == null || ip.isAnyLocalAddress();  // nom inconnu (voir DnsFlux)
             String cleDirecte = d.getHostString() + ":" + d.getPort();

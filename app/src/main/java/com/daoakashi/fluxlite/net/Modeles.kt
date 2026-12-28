@@ -173,6 +173,8 @@ data class Evenement(
     val niveau: String = "alerte",
     val prioritaire: Boolean = false,
     val photo: Boolean = false,
+    /** Vidéo du passage disponible sur le PC (Flux 0.16.2) : GET /journal/{id}/clip. */
+    val clip: Boolean = false,
     /** Clé et nom du PC Flux d'origine (remplis par l'application quand plusieurs serveurs sont suivis). */
     val srv: String = "",
     val serveur: String = "",
@@ -353,6 +355,8 @@ data class MachineFlux(
     val role: String = "membre",
     val droits: Droits = Droits(),
     @SerialName("membre_id") val membreId: Int = 0,
+    /** Alertes de cet enregistreur reçues par mail (bot du serveur Flux). */
+    @SerialName("mail_alertes") val mailAlertes: Boolean = false,
 ) {
     val gere get() = role == "detenteur" || role == "admin"
 }

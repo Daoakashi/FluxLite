@@ -85,6 +85,7 @@ fun EcranJournal(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
     val ec by vm.cameras.collectAsState()
     val liste = rememberLazyListState()
     var photo by remember { mutableStateOf<Evenement?>(null) }
+    var video by remember { mutableStateOf<Evenement?>(null) }
 
     LaunchedEffect(Unit) { vm.chargerJournal() }
     val finAtteinte by remember {
@@ -128,7 +129,7 @@ fun EcranJournal(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
                         }
                         item(key = "${e.srv}-${e.id}") {
                             LigneEvenement(vm, e, premier = i == 0, dernier = i == j.evenements.lastIndex,
-                                surPhoto = { photo = e },
+                                surPhoto = { if (e.clip) video = e else photo = e },
                                 surCamera = { ec.cameras.firstOrNull { it.id == e.cameraId }?.let(surOuvrir) })
                         }
                     }
@@ -142,6 +143,7 @@ fun EcranJournal(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
         }
     }
     photo?.let { e -> GrandePhoto(vm, e) { photo = null } }
+    video?.let { e -> LecteurClip(vm, e) { video = null } }
 }
 
 @Composable
@@ -190,7 +192,7 @@ private fun LigneEvenement(vm: AppViewModel, e: Evenement, premier: Boolean, der
         Row(
             Modifier.weight(1f).padding(vertical = 6.dp).clip(RoundedCornerShape(18.dp)).background(c.surface)
                 .border(1.dp, if (e.prioritaire) c.listeNoire.copy(alpha = 0.6f) else c.trait.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                .clickable(onClick = if (e.photo) surPhoto else surCamera).padding(12.dp),
+                .clickable(onClick = if (e.photo || e.clip) surPhoto else surCamera).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -204,7 +206,15 @@ private fun LigneEvenement(vm: AppViewModel, e: Evenement, premier: Boolean, der
                         style = MaterialTheme.typography.bodySmall, color = c.texte3, maxLines = 1)
                 }
             }
-            if (e.photo) {
+            if (e.clip) {
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.width(92.dp).aspectRatio(4f / 3f).clip(RoundedCornerShape(12.dp)).background(c.video),
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(c.accent), contentAlignment = Alignment.Center) {
+                        Icone(Ico.LIRE, taille = 18.dp, couleur = Color.White)
+                    }
+                }
+            } else if (e.photo) {
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.width(92.dp).aspectRatio(4f / 3f).clip(RoundedCornerShape(12.dp)).background(c.video),
                     contentAlignment = Alignment.Center) {
@@ -225,6 +235,73 @@ private fun GrandePhoto(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(c.video), contentAlignment = Alignment.Center) {
                 if (image != null) Image(image, e.texte, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 else CircularProgressIndicator(color = c.accent)
+            }
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(e.texte, style = MaterialTheme.typography.titleSmall, color = c.texte)
+                    Text("${e.camera} · ${libelleJour(e.heure)} à ${FORMAT_HEURE.format(Date((e.heure * 1000).toLong()))}",
+                        style = MaterialTheme.typography.bodySmall, color = c.texte2)
+                }
+                BoutonIcone(fermer, fond = c.surface2, description = "Fermer") { Icone(Ico.FERMER) }
+            }
+        }
+    }
+}
+
+
+/** Vidéo d'un passage : téléchargée depuis le PC Flux (droit « journal »), puis lue sur le téléphone. */
+@Composable
+private fun LecteurClip(vm: AppViewModel, e: Evenement, fermer: () -> Unit) {
+    val c = Flux.c
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    var fichier by remember { mutableStateOf<java.io.File?>(null) }
+    var erreur by remember { mutableStateOf<String?>(null) }
+    var progres by remember { mutableStateOf(0f) }
+    LaunchedEffect(e.srv, e.id) {
+        val dossier = java.io.File(contexte.cacheDir, "clips").apply { mkdirs() }
+        // petit cache : on garde les 12 dernières vidéos vues
+        dossier.listFiles()?.sortedByDescending { it.lastModified() }?.drop(12)?.forEach { it.delete() }
+        val nom = "${e.srv.filter { it.isLetterOrDigit() }.take(12)}_${e.id}.mp4"
+        try {
+            val api = vm.apiDe(e.srv) ?: throw IllegalStateException("Ce PC Flux n'est pas connecté.")
+            fichier = api.telechargerClip(e.id, java.io.File(dossier, nom)) { progres = it }
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            erreur = when ((ex as? com.daoakashi.fluxlite.net.ErreurApi)?.code) {
+                403 -> "Vous n'avez pas le droit de voir les vidéos de cette caméra (droit « journal »)."
+                404, 410 -> "Cette vidéo n'est plus sur le PC (effacée pour faire de la place, ou trop ancienne)."
+                else -> ex.message ?: "Vidéo indisponible."
+            }
+        }
+    }
+    Dialog(fermer, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(c.panneau)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+                val f = fichier
+                when {
+                    f != null -> androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.widget.VideoView(ctx).apply {
+                                val controles = android.widget.MediaController(ctx)
+                                controles.setAnchorView(this)
+                                setMediaController(controles)
+                                setVideoPath(f.path)
+                                setOnPreparedListener { mp -> mp.isLooping = false; start() }
+                                setOnErrorListener { _, _, _ -> erreur = "Lecture impossible sur ce téléphone."; true }
+                            }
+                        },
+                        onRelease = { it.stopPlayback() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    erreur != null -> Text(erreur!!, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(20.dp))
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = c.accent)
+                        if (progres > 0f) Text("${(progres * 100).toInt()} %", color = Color.White,
+                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
             }
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

@@ -39,7 +39,7 @@ enum class Ico {
     CAMERAS, JOURNAL, COMPTE, RETOUR, PLUS, POINTS, ROTATION, FERMER, CADENAS, CLE, SORTIE, QR, SERVEUR, OEIL, OEIL_BARRE,
     POUBELLE, TELECHARGER, INFO, CHEVRON, RECHARGER, PLEIN_ECRAN, VERIF, ATTENTION, TELEPHONE, BOUCLIER, CRAYON, HORLOGE,
     PERSONNE, PHOTO, CLOCHE_SIMPLE, CLOCHE_BARREE, PILOTAGE, MAIL, MESSAGE, GLOBE,
-    ALARME, CADENAS_OUVERT, SIRENE, EFFACER, PORTE, CONTACT,
+    ALARME, CADENAS_OUVERT, SIRENE, EFFACER, PORTE, CONTACT, LIRE,
 }
 
 @Composable
@@ -74,6 +74,7 @@ private fun DrawScope.dessiner(ico: Ico, c: Color, e: Float) {
         Ico.RETOUR -> trait(chemin { moveTo(14.5f, 5.5f); lineTo(8f, 12f); lineTo(14.5f, 18.5f) }, c, e + 0.3f)
         Ico.CHEVRON -> trait(chemin { moveTo(9.5f, 5.5f); lineTo(16f, 12f); lineTo(9.5f, 18.5f) }, c, e)
         Ico.PLUS -> trait(chemin { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }, c, e)
+        Ico.LIRE -> drawPath(chemin { moveTo(8f, 5.5f); lineTo(19f, 12f); lineTo(8f, 18.5f); close() }, c)
         Ico.FERMER -> trait(chemin { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }, c, e)
         Ico.POINTS -> for (y in listOf(5.5f, 12f, 18.5f)) drawCircle(c, 1.9f, Offset(12f, y))
         Ico.ROTATION -> {

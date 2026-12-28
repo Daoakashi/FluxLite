@@ -141,6 +141,13 @@ fun EcranCompte(vm: AppViewModel, basDePage: androidx.compose.ui.unit.Dp) {
             Carte {
                 LigneReglage(Ico.CLE, "Mes droits ici", resumeDroits(machine?.role ?: profil?.role ?: "membre",
                     machine?.droits ?: profil?.droits ?: com.daoakashi.fluxlite.net.Droits()))
+                if (machine != null && machine.droits.alertes) {
+                    LigneReglage(Ico.MAIL, "Alertes par mail",
+                        if (machine.mailAlertes) "Chaque alerte arrive aussi dans votre boîte mail (sans photo)"
+                        else "Recevoir aussi les alertes de cet enregistreur par mail") {
+                        Interrupteur(machine.mailAlertes) { v -> vm.mailAlertes(machine, v) }
+                    }
+                }
                 if (machine?.gere == true) {
                     LigneReglage(Ico.BOUCLIER, "Gérer les accès", "Inviter, droits caméra par caméra, retirer",
                         onClick = { gererAcces = machine })

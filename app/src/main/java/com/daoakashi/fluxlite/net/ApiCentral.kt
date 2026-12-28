@@ -128,4 +128,6 @@ class ApiCentral(private val base: String, private val jeton: String? = null) {
         appel("POST", "/machines/$machine/membres/$membre/transferer", buildJsonObject { put("mot_de_passe", motDePasse) })
 
     suspend fun quitter(machine: Int): ReponseFlux = appel("POST", "/machines/$machine/quitter")
+    suspend fun mailAlertes(machine: Int, actif: Boolean): ReponseFlux =
+        appel("POST", "/machines/$machine/mail_alertes", buildJsonObject { put("actif", actif) })
 }

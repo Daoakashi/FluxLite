@@ -82,8 +82,13 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Dernière image connue de chaque caméra : rien ne clignote quand on change d'affichage ou d'onglet. */
+/** Dernière image de chaque caméra (affichée tout de suite en revenant sur la liste). Bornée : au plus 24
+ *  images, les plus anciennes sont oubliées (une image de 1600 px pèse plusieurs Mo). */
 object Vignettes {
-    val images = HashMap<String, ImageBitmap>()
+    val images: MutableMap<String, ImageBitmap> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 24
+        })
 }
 
 fun couleurEtat(cam: Camera, c: com.daoakashi.fluxlite.ui.theme.PaletteFlux) = when (cam.etat) {
@@ -179,8 +184,8 @@ fun EcranCameras(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
 
         // --- serveurs affichés : tous, un ou plusieurs (quand plusieurs PC Flux sont suivis) ----------------
         val serveurs = buildList {
-            e.serveur?.takeIf { e.jeton != null }?.let { add(Triple(it.cle, it.nom, e.courantAffiche)) }
-            e.autres.filter { it.jeton != null }.forEach { add(Triple(it.serveur.cle, it.serveur.nom, it.affiche)) }
+            e.serveur?.let { add(Triple(it.cle, it.nom, e.courantAffiche)) }
+            e.autres.forEach { add(Triple(it.serveur.cle, it.serveur.nom, it.affiche)) }
         }
         if (serveurs.size > 1) {
             val tous = serveurs.all { it.third }
@@ -207,7 +212,19 @@ fun EcranCameras(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
                     Row(
                         Modifier.clip(RoundedCornerShape(50)).background(c.surface)
                             .border(1.dp, couleur.copy(alpha = if (cam.etat == "alerte") 0.9f else 0.25f), RoundedCornerShape(50))
-                            .clickable { portee.launch { grille.animateScrollToItem(visibles.indexOf(cam)) } }
+                            .clickable {
+                                portee.launch {
+                                    val avant = (if (ec.erreur != null) 1 else 0) + (if (!ec.detectionGlobale) 1 else 0)
+                                    var pos = avant
+                                    for ((_, cams) in visibles.groupBy { it.id.substringBefore('|') }.let { g -> g.entries.map { it.key to it.value } }) {
+                                        if (visibles.groupBy { it.id.substringBefore('|') }.size > 1) pos += 1
+                                        val i = cams.indexOf(cam)
+                                        if (i >= 0) { pos += i; break }
+                                        pos += cams.size
+                                    }
+                                    grille.animateScrollToItem(pos)
+                                }
+                            }
                             .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -224,6 +241,9 @@ fun EcranCameras(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
         }
 
         // --- caméras -------------------------------------------------------------------------
+        val groupes = visibles.groupBy { it.id.substringBefore('|') }
+        fun nomServeur(cle: String, cams: List<Camera>) = cams.firstOrNull()?.serveur?.takeIf { it.isNotBlank() }
+            ?: e.autres.firstOrNull { it.serveur.cle == cle }?.serveur?.nom ?: e.serveur?.nom ?: "Flux"
         when {
             !ec.charge -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LogoVagues(taille = 56.dp) }
             ec.sansEntreprise -> MessageVide(Ico.CADENAS, "Aucune caméra attribuée",
@@ -255,10 +275,16 @@ fun EcranCameras(vm: AppViewModel, surOuvrir: (Camera) -> Unit, basDePage: andro
                             style = MaterialTheme.typography.bodySmall, color = c.texte, modifier = Modifier.weight(1f))
                     }
                 }
-                items(visibles, key = { it.id }) { cam ->
-                    CarteCamera(vm, cam, e.affichage, e.cloche, { surOuvrir(cam) }, { details = cam },
-                        { vm.masquer(cam.id, true) }, { feuilleAjout = true }, masquees.isNotEmpty(),
-                        if (ec.pilotage) ({ vm.piloter("camera.detection", !cam.detection, cam.id); Unit }) else null)
+                // plusieurs serveurs : un titre par serveur, puis ses caméras (on fait défiler pour tout voir)
+                for ((cleSrv, cams) in groupes) {
+                    if (groupes.size > 1) item(span = { GridItemSpan(maxLineSpan) }, key = "srv-$cleSrv") {
+                        EnteteServeur(nomServeur(cleSrv, cams), cams)
+                    }
+                    items(cams, key = { it.id }) { cam ->
+                        CarteCamera(vm, cam, e.affichage, e.cloche, { surOuvrir(cam) }, { details = cam },
+                            { vm.masquer(cam.id, true) }, { feuilleAjout = true }, masquees.isNotEmpty(),
+                            if (ec.pilotage) ({ vm.piloter("camera.detection", !cam.detection, cam.id); Unit }) else null)
+                    }
                 }
                 if (masquees.isNotEmpty() || visibles.isEmpty()) item {
                     TuileAjout(e.affichage) { feuilleAjout = true }
@@ -299,14 +325,26 @@ fun ImageEnDirect(vm: AppViewModel, cam: Camera, largeurImage: Int, intervalle: 
     LaunchedEffect(cam.id, cam.enDirect, largeurImage, intervalle) {
         if (!cam.enDirect) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val (api, idBrut) = vm.apiPour(cam.id) ?: return@repeatOnLifecycle
+            var attente = intervalle
             while (true) {
-                runCatching { api.image(idBrut, largeurImage) }.getOrNull()?.let {
-                    val b = it.asImageBitmap()
+                // client relu à chaque tour : il porte toujours la session la plus récente (renouvelée en silence)
+                val paire = vm.apiPour(cam.id)
+                if (paire == null) { delay(3_000); continue }
+                val (api, idBrut) = paire
+                val parInternet = com.daoakashi.fluxlite.net.Relais.route(api.serveur.cle) == "internet"
+                val r = runCatching { api.image(idBrut, if (parInternet) minOf(largeurImage, 480) else largeurImage) }
+                val img = r.getOrNull()
+                if (img != null) {
+                    val b = img.asImageBitmap()
                     Vignettes.images[cam.id] = b
                     image = b
+                    attente = if (parInternet) intervalle * 2 else intervalle
+                } else {
+                    val ex = r.exceptionOrNull()
+                    if (ex is com.daoakashi.fluxlite.net.ErreurApi && ex.code == 403) return@repeatOnLifecycle  // pas le droit « direct »
+                    attente = minOf(attente * 2, 20_000L)   // PC injoignable : on ralentit au lieu d'insister
                 }
-                delay(intervalle)
+                delay(attente)
             }
         }
     }
@@ -556,5 +594,23 @@ private fun FeuilleAjout(vm: AppViewModel, masquees: List<Camera>, fermer: () ->
                 }
             }
         }
+    }
+}
+
+
+/** Titre d'un serveur dans la vue « Tous les serveurs » : nom, caméras en direct, présences. */
+@Composable
+private fun EnteteServeur(nom: String, cams: List<Camera>) {
+    val c = Flux.c
+    val direct = cams.count { it.enDirect }
+    val presences = cams.sumOf { it.personnes }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icone(Ico.SERVEUR, taille = 18.dp, couleur = c.accentVif)
+        Spacer(Modifier.width(8.dp))
+        Text(nom, style = MaterialTheme.typography.titleMedium, color = c.texte, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(10.dp))
+        Text("${cams.size} caméra(s) · $direct en direct" + if (presences > 0) " · $presences présence(s)" else "",
+            style = MaterialTheme.typography.bodySmall, color = c.texte2, maxLines = 1)
     }
 }

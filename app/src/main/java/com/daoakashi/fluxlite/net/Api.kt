@@ -118,7 +118,25 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
          */
         @Volatile var renouveleur: ((String, String) -> String?)? = null
 
-        fun clientEpingle(cle: String): OkHttpClient {
+        /** Un client (et un seul jeu de connexions) par PC Flux : réutilisé par toutes les requêtes, vignettes et
+         *  flux. Par le relais 4G, chaque nouvelle connexion coûte une WebSocket et une poignée de main TLS. */
+        private val CLIENTS = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
+
+        fun clientEpingle(cle: String): OkHttpClient = CLIENTS.getOrPut(cle) { construireClient(cle) }
+
+        /** Changement de réseau (WiFi ↔ 4G) : on ferme les connexions mortes et on coupe les flux et attentes
+         *  longues en cours, qui repartent aussitôt par le bon chemin au lieu d'attendre leur délai. */
+        fun oublierConnexions() {
+            for (c in CLIENTS.values) {
+                c.connectionPool.evictAll()
+                c.dispatcher.runningCalls().filter {
+                    val ch = it.request().url.encodedPath
+                    ch.endsWith("/flux") || ch.contains("/alertes/attente")
+                }.forEach { it.cancel() }
+            }
+        }
+
+        private fun construireClient(cle: String): OkHttpClient {
             val confiance = ConfianceEpinglee(cle)
             val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(confiance), SecureRandom()) }
             return OkHttpClient.Builder()
@@ -305,6 +323,34 @@ class Api(val serveur: Serveur, private val jeton: String? = null) {
 
     suspend fun photo(id: Long): Bitmap? =
         octets("/journal/$id/photo")?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+
+    /** Vidéo d'un passage : téléchargée dans `fichier` par la même connexion épinglée (WiFi ou relais 4G).
+     *  Les clips font quelques Mo ; un fichier déjà téléchargé est réutilisé. */
+    suspend fun telechargerClip(id: Long, fichier: java.io.File, progres: (Float) -> Unit = {}) = withContext(Dispatchers.IO) {
+        if (fichier.isFile && fichier.length() > 0) return@withContext fichier
+        val tmp = java.io.File(fichier.path + ".part")
+        clientFlux.newCall(requete("/journal/$id/clip").get().build()).execute().use { r ->
+            if (!r.isSuccessful) verifier(r)
+            val corps = r.body ?: throw ErreurApi(502, "Vidéo vide.")
+            val total = corps.contentLength().takeIf { it > 0 } ?: -1L
+            fichier.parentFile?.mkdirs()
+            corps.byteStream().use { entree ->
+                tmp.outputStream().use { sortie ->
+                    val tampon = ByteArray(64 * 1024)
+                    var lu = 0L
+                    while (true) {
+                        val n = entree.read(tampon)
+                        if (n < 0) break
+                        sortie.write(tampon, 0, n)
+                        lu += n
+                        if (total > 0) progres(lu.toFloat() / total)
+                    }
+                }
+            }
+        }
+        if (!tmp.renameTo(fichier)) { tmp.copyTo(fichier, overwrite = true); tmp.delete() }
+        fichier
+    }
 
     /** Attente longue : rend la main dès qu'une alerte arrive (ou après ~40 s). Sans `depuis` : point de départ. */
     suspend fun attente(depuis: Long?, delai: Int = 40): Attente =

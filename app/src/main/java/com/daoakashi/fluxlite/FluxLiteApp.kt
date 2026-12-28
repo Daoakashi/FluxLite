@@ -54,8 +54,11 @@ class FluxLiteApp : Application() {
         Relais.definirEcouteur { _, r -> route.value = r }
         // Adresses du relais : celles déjà connues tout de suite, puis l'adresse publiée sur le site.
         portee.launch {
-            reglages.etat.map { it.relais to it.relaisSite }.distinctUntilChanged().collect { (propre, site) ->
-                Relais.definirPropre(propre)
+            reglages.etat.map { e ->
+                Triple(e.serveur?.cle to e.relais, e.autres.map { it.serveur.cle to it.relais }, e.relaisSite)
+            }.distinctUntilChanged().collect { (courant, autres, site) ->
+                courant.first?.let { Relais.definirPropre(it, courant.second) }   // chaque PC garde son relais
+                for ((cle, r) in autres) Relais.definirPropre(cle, r)
                 Relais.definirSite(site)
             }
         }
@@ -64,7 +67,8 @@ class FluxLiteApp : Application() {
         runCatching {
             getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) = Relais.oublierEchecs()
+                    override fun onAvailable(network: Network) { Relais.oublierEchecs(); Api.oublierConnexions() }
+                    override fun onLost(network: Network) { Relais.oublierEchecs(); Api.oublierConnexions() }
                 })
         }
     }
@@ -137,7 +141,9 @@ class FluxLiteApp : Application() {
         if (jetonRefuse != null && actuel != null && actuel != jetonRefuse) return@withLock actuel
         val s = if (estCourant) e.serveur else e.autres.firstOrNull { it.serveur.cle == cle }?.serveur
         s ?: throw ErreurApi(404, "Enregistreur inconnu sur ce téléphone.")
-        if (Relais.actif() == null) { Relais.definirPropre(e.relais); Relais.definirSite(e.relaisSite) }
+        if (Relais.actif() == null) Relais.definirSite(e.relaisSite)
+        if (estCourant) Relais.definirPropre(cle, e.relais)
+        else e.autres.firstOrNull { it.serveur.cle == cle }?.let { Relais.definirPropre(cle, it.relais) }
         val lp = laissezPasser(cle)
         val api = Api(s)
         val d = api.defi()
@@ -154,7 +160,7 @@ class FluxLiteApp : Application() {
         val s = e.serveur ?: return null
         val j = e.jeton ?: return null
         if (Relais.actif() == null) {  // service lancé au démarrage du téléphone : adresses du relais pas encore lues
-            Relais.definirPropre(e.relais)
+            Relais.definirPropre(s.cle, e.relais)
             Relais.definirSite(e.relaisSite)
         }
         return Api(s, j)

@@ -136,8 +136,7 @@ private fun DialogueTotp(p: TotpFlux, erreur: String?, occupe: Boolean, fermer: 
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface2).padding(12.dp))
                 }
                 TextButton({
-                    contexte.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Clé FluxLite", p.secret))
+                    copierSensible(contexte, "Clé FluxLite", p.secret)
                 }) { Text("Copier la clé") }
                 Text("2. Saisissez le code à 6 chiffres qu'elle affiche, et votre mot de passe.", color = c.texte2)
                 Champ(code, { code = it.filter { ch -> ch.isDigit() }.take(6) }, "Code à 6 chiffres", clavier = KeyboardType.NumberPassword)
@@ -177,7 +176,7 @@ private fun DialogueCodesSecours(codes: List<String>, fermer: () -> Unit) {
         confirmButton = {
             Row {
                 TextButton({
-                    contexte.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Codes de secours", texte))
+                    copierSensible(contexte, "Codes de secours", texte)
                 }) { Text("Copier") }
                 TextButton({
                     contexte.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -196,3 +195,24 @@ private fun MessageErreur(texte: String?) {
 
 private fun Toast(texte: String, contexte: android.content.Context) =
     android.widget.Toast.makeText(contexte, texte, android.widget.Toast.LENGTH_LONG).show()
+
+
+/** Copie d'un secret : marqué « sensible » (masqué dans l'aperçu et l'historique du presse-papiers, que certains
+ *  claviers synchronisent dans le cloud), puis effacé au bout d'une minute. */
+fun copierSensible(contexte: android.content.Context, libelle: String, texte: String) {
+    val pp = contexte.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(libelle, texte)
+    clip.description.extras = android.os.PersistableBundle().apply {
+        putBoolean(if (android.os.Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE
+                   else "android.content.extra.IS_SENSITIVE", true)
+    }
+    pp.setPrimaryClip(clip)
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        runCatching {
+            if (pp.primaryClip?.getItemAt(0)?.text?.toString() == texte) {
+                if (android.os.Build.VERSION.SDK_INT >= 28) pp.clearPrimaryClip()
+                else pp.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        }
+    }, 60_000)
+}

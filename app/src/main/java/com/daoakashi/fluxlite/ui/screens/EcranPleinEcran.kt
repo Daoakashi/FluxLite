@@ -124,11 +124,19 @@ fun EcranPleinEcran(vm: AppViewModel, camInitiale: Camera, fermer: () -> Unit) {
     // Vidéo : flux MJPEG, reprise automatique en cas de coupure.
     LaunchedEffect(cam.id) {
         while (true) {
-            val (api, idBrut) = vm.apiPour(cam.id) ?: break
+            val paire = vm.apiPour(cam.id)
+            if (paire == null) {  // session pas encore ouverte (serveur tout juste ajouté) : on attend au lieu d'abandonner
+                erreur = "Connexion au PC Flux…"
+                delay(2_000)
+                continue
+            }
+            val (api, idBrut) = paire
             try {
                 var n = 0
                 var t0 = System.currentTimeMillis()
-                api.flux(idBrut, fps = 15, largeur = 1600).collect { f ->
+                // par Internet (relais 4G) : image plus petite et moins d'images par seconde, sinon le retard s'accumule
+                val parInternet = com.daoakashi.fluxlite.net.Relais.route(api.serveur.cle) == "internet"
+                api.flux(idBrut, fps = if (parInternet) 6 else 15, largeur = if (parInternet) 960 else 1600).collect { f ->
                     val b = f.image.asImageBitmap()
                     image = b
                     Vignettes.images[cam.id] = b
@@ -142,6 +150,10 @@ fun EcranPleinEcran(vm: AppViewModel, camInitiale: Camera, fermer: () -> Unit) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is ErreurApi && e.code == 403) {  // pas le droit « direct » : inutile de réessayer en boucle
+                    erreur = "Vous n'avez pas le droit de voir le direct de cette caméra."
+                    break
+                }
                 erreur = if (e is ErreurApi && e.code == 429) e.message else messageErreur(e)
             }
             delay(2_000)
