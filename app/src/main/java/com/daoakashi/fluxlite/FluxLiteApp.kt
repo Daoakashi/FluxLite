@@ -52,6 +52,14 @@ class FluxLiteApp : Application() {
         }
         Notifications.creerCanaux(this)
         Relais.definirEcouteur { _, r -> route.value = r }
+        // relais du serveur Flux : celui où les PC Flux 0.16 attendent (un serveur partagé ajouté tout seul n'a pas
+        // encore annoncé le sien) ; suit l'adresse du serveur si elle est changée
+        Relais.definirDefaut(relaisDuCentral(BuildConfig.CENTRAL_URL))
+        portee.launch {
+            reglages.etat.map { it.central }.distinctUntilChanged().collect { c ->
+                Relais.definirDefaut(relaisDuCentral(c.ifBlank { BuildConfig.CENTRAL_URL }))
+            }
+        }
         // Adresses du relais : celles déjà connues tout de suite, puis l'adresse publiée sur le site.
         portee.launch {
             reglages.etat.map { e ->
@@ -72,6 +80,9 @@ class FluxLiteApp : Application() {
                 })
         }
     }
+
+    private fun relaisDuCentral(url: String): String =
+        runCatching { "wss://" + java.net.URI(url.trim()).host + "/relais" }.getOrDefault("")
 
     /** Lit l'adresse du relais publiée sur le site de Flux (relais.json) et la garde pour les prochains démarrages. */
     private suspend fun chargerRelaisSite() {

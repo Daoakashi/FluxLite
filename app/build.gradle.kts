@@ -31,8 +31,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // À chaque nouvelle version publiée : augmenter versionCode (entier) ET versionName.
-        versionCode = 13
-        versionName = "2.2.0"
+        versionCode = 14
+        versionName = "2.2.1"
         // Site officiel (GitHub Pages) : l'application y vérifie ses mises à jour.
         // Si le site change d'adresse, modifiez ces deux lignes puis publiez une nouvelle version.
         buildConfigField("String", "SITE_URL", "\"https://daoakashi.github.io/flux-web\"")

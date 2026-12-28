@@ -72,6 +72,7 @@ public final class Relais {
     }
 
     private static volatile Adresse site;      // relais publié sur le site de Flux
+    private static volatile Adresse defaut;    // relais du serveur Flux (Cloudflare) : celui des PC Flux 0.16
     private static volatile Adresse propre;    // ancien réglage global (gardé pour les appels sans clé)
     // relais choisi par chaque PC Flux (clé du PC -> adresse) : un PC ne peut pas changer celui des autres
     private static final ConcurrentHashMap<String, Adresse> PROPRES = new ConcurrentHashMap<>();
@@ -151,10 +152,17 @@ public final class Relais {
         if (a == null) PROPRES.remove(cle); else PROPRES.put(cle, a);
     }
 
-    /** Relais pour le PC Flux `cle` : le sien s'il en a choisi un, sinon celui du site. */
+    /** Relais du serveur Flux (wss://<serveur>/relais) : par défaut, les PC Flux 0.16 y attendent les téléphones. */
+    public static void definirDefaut(String texte) {
+        defaut = lire(texte);
+    }
+
+    /** Relais pour le PC Flux `cle` : le sien s'il en a annoncé un, sinon celui du serveur Flux, sinon le site. */
     public static Adresse actif(String cle) {
         Adresse p = cle == null ? null : PROPRES.get(cle);
-        return p != null ? p : site;
+        if (p != null) return p;
+        Adresse d = defaut;
+        return d != null ? d : site;
     }
 
     public static void definirEcouteur(Ecouteur e) {
@@ -164,7 +172,9 @@ public final class Relais {
     /** Relais utilisé : celui du PC Flux s'il en a choisi un, sinon celui du site. */
     public static Adresse actif() {
         Adresse p = propre;
-        return p != null ? p : site;
+        if (p != null) return p;
+        Adresse d = defaut;
+        return d != null ? d : site;
     }
 
     public static String route(String cle) {
